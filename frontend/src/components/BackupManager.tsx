@@ -15,6 +15,7 @@ import {
 import { useTranslation } from '../i18n/hooks/useTranslation';
 import { Button } from './ui/Button';
 import { Card } from './ui/Card';
+import { Alert } from './ui/themed';
 
 interface Backup {
   backup_id: string;
@@ -425,11 +426,7 @@ const BackupManager: React.FC = () => {
                 {isRestoring ? t('backup.loading') : t('backup.restore')}
               </Button>
             </div>
-            {restoreError && (
-              <p className="mt-3 text-sm text-red-600" role="alert">
-                {restoreError}
-              </p>
-            )}
+            {restoreError && <Alert variant="destructive">{restoreError}</Alert>}
           </div>
         </div>
       )}

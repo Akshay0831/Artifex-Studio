@@ -1,7 +1,6 @@
 import React from 'react'
-import { useThemeConfig, type MaterialTheme } from '../core/ThemeConfigContext'
+import { SPACING_SCALES, useThemeConfig, type MaterialTheme } from '../core/ThemeConfigContext'
 import { useTheme, type ThemeMode } from '../core/ThemeContext'
-import { MaterialCard, MaterialCardHeader, MaterialCardContent, MaterialCardFooter } from './common/MaterialCard'
 import { MaterialButton } from './common/MaterialButton'
 
 export const ThemeCustomizationPanel: React.FC = () => {
@@ -36,13 +35,13 @@ export const ThemeCustomizationPanel: React.FC = () => {
     { key: 'enhanced', label: 'Enhanced', description: 'Rich animations' }
   ]
 
-  const accentColors: { key: MaterialTheme['accentColor']; label: string; color: string }[] = [
-    { key: 'primary', label: 'Primary', color: 'bg-indigo-500' },
-    { key: 'secondary', label: 'Secondary', color: 'bg-violet-500' },
-    { key: 'accent', label: 'Accent', color: 'bg-blue-500' },
-    { key: 'success', label: 'Success', color: 'bg-green-500' },
-    { key: 'error', label: 'Error', color: 'bg-red-500' },
-    { key: 'warning', label: 'Warning', color: 'bg-yellow-500' }
+  const accentColors: { key: MaterialTheme['accentColor']; name: string; color: string }[] = [
+    { key: 'primary', name: 'Indigo', color: 'bg-indigo-500' },
+    { key: 'secondary', name: 'Violet', color: 'bg-violet-500' },
+    { key: 'accent', name: 'Blue', color: 'bg-blue-500' },
+    { key: 'success', name: 'Green', color: 'bg-green-500' },
+    { key: 'error', name: 'Red', color: 'bg-red-500' },
+    { key: 'warning', name: 'Yellow', color: 'bg-yellow-500' }
   ]
 
   const themeModes: { key: ThemeMode; label: string; icon: string; description: string }[] = [
@@ -52,17 +51,11 @@ export const ThemeCustomizationPanel: React.FC = () => {
   ]
 
   return (
-    <MaterialCard variant="outlined" elevation={4} className="w-full max-w-2xl mx-auto">
-      <MaterialCardHeader 
-        title="Theme & Appearance" 
-        subtitle="Customize your studio experience"
-      />
-      
-      <MaterialCardContent>
+    <div className="w-full min-w-0 space-y-5">
         {/* Theme Mode */}
-        <div className="mb-6">
-          <h4 className="text-sm font-medium text-studio-text mb-3">Theme Mode</h4>
-          <div className="flex gap-2">
+        <section className="space-y-3">
+          <h4 className="text-sm font-medium text-studio-text">Theme Mode</h4>
+          <div className="flex flex-wrap gap-2">
             {themeModes.map((mode) => (
               <MaterialButton
                 key={mode.key}
@@ -77,32 +70,51 @@ export const ThemeCustomizationPanel: React.FC = () => {
               </MaterialButton>
             ))}
           </div>
-        </div>
+        </section>
 
         {/* Spacing Scale */}
-        <div className="mb-6">
-          <h4 className="text-sm font-medium text-studio-text mb-3">Spacing Scale</h4>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2">
-            {spacingOptions.map((option) => (
-              <MaterialButton
-                key={option.key}
-                title={option.description}
-                variant={theme.spacing === option.key ? 'primary' : 'outline'}
-                size="sm"
-                onClick={() => setTheme({ spacing: option.key })}
-                className="text-left h-auto p-3"
-              >
-                <div className="font-medium">{option.label}</div>
-                <div className="text-xs text-studio-text-dim mt-1">{option.description}</div>
-              </MaterialButton>
-            ))}
+        <section className="space-y-3">
+          <h4 className="text-sm font-medium text-studio-text">Spacing Scale</h4>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {spacingOptions.map(option => {
+              const scale = SPACING_SCALES[option.key]
+              return (
+                <MaterialButton
+                  key={option.key}
+                  title={option.description}
+                  variant={theme.spacing === option.key ? 'primary' : 'outline'}
+                  size="sm"
+                  onClick={() => setTheme({ spacing: option.key })}
+                  className="h-auto w-full p-3 text-left"
+                >
+                  <div className="w-full whitespace-normal text-left">
+                    <div className="font-medium">{option.label}</div>
+                    <div className="mt-1 text-xs text-studio-text-dim">{option.description}</div>
+                    <div className="mt-2 grid grid-cols-[auto_1fr] items-center gap-x-2 gap-y-1">
+                      <span className="text-[9px] text-studio-text-dim">SM</span>
+                      <div className="flex items-center" style={{ gap: scale.sm }}>
+                        <span className="h-2 w-2 rounded-sm bg-studio-accent" />
+                        <span className="h-2 w-2 rounded-sm bg-studio-accent" />
+                        <span className="h-2 w-2 rounded-sm bg-studio-accent" />
+                      </div>
+                      <span className="text-[9px] text-studio-text-dim">MD</span>
+                      <div className="flex items-center" style={{ gap: scale.md }}>
+                        <span className="h-2 w-2 rounded-sm bg-studio-accent" />
+                        <span className="h-2 w-2 rounded-sm bg-studio-accent" />
+                        <span className="h-2 w-2 rounded-sm bg-studio-accent" />
+                      </div>
+                    </div>
+                  </div>
+                </MaterialButton>
+              )
+            })}
           </div>
-        </div>
+        </section>
 
         {/* Density */}
-        <div className="mb-6">
-          <h4 className="text-sm font-medium text-studio-text mb-3">Component Density</h4>
-          <div className="flex gap-2">
+        <section className="space-y-3">
+          <h4 className="text-sm font-medium text-studio-text">Component Density</h4>
+          <div className="flex flex-wrap gap-2">
             {densityOptions.map((density) => (
               <MaterialButton
                 key={density.key}
@@ -115,11 +127,11 @@ export const ThemeCustomizationPanel: React.FC = () => {
               </MaterialButton>
             ))}
           </div>
-        </div>
+        </section>
 
         {/* Border Radius */}
-        <div className="mb-6">
-          <h4 className="text-sm font-medium text-studio-text mb-3">Corner Style</h4>
+        <section className="space-y-3">
+          <h4 className="text-sm font-medium text-studio-text">Corner Style</h4>
           <div className="flex gap-2 flex-wrap">
             {borderRadiusOptions.map((radius) => (
               <MaterialButton
@@ -133,31 +145,33 @@ export const ThemeCustomizationPanel: React.FC = () => {
               </MaterialButton>
             ))}
           </div>
-        </div>
+        </section>
 
         {/* Accent Color */}
-        <div className="mb-6">
-          <h4 className="text-sm font-medium text-studio-text mb-3">Accent Color</h4>
+        <section className="space-y-3">
+          <h4 className="text-sm font-medium text-studio-text">Accent Color</h4>
           <div className="flex gap-2 flex-wrap">
             {accentColors.map((color) => (
-              <MaterialButton
+              <button
                 key={color.key}
-                title={`${color.label} accent`}
-                variant={theme.accentColor === color.key ? 'primary' : 'outline'}
-                size="sm"
+                type="button"
+                title={color.name}
+                aria-label={`Select ${color.name} accent color`}
+                aria-pressed={theme.accentColor === color.key}
                 onClick={() => setTheme({ accentColor: color.key })}
-                className="flex items-center gap-2"
+                className={`flex h-9 w-9 items-center justify-center rounded-full border border-studio-border bg-studio-panel transition-transform hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-studio-accent focus-visible:ring-offset-2 focus-visible:ring-offset-studio-panel ${
+                  theme.accentColor === color.key ? 'ring-2 ring-studio-accent ring-offset-2 ring-offset-studio-panel' : ''
+                }`}
               >
-                <div className={`w-4 h-4 rounded-full ${color.color}`} />
-                {color.label}
-              </MaterialButton>
+                <span className={`h-5 w-5 rounded-full ${color.color}`} aria-hidden="true" />
+              </button>
             ))}
           </div>
-        </div>
+        </section>
 
         {/* Animations */}
-        <div className="mb-6">
-          <h4 className="text-sm font-medium text-studio-text mb-3">Animation Level</h4>
+        <section className="space-y-3">
+          <h4 className="text-sm font-medium text-studio-text">Animation Level</h4>
           <div className="flex gap-2 flex-wrap">
             {animationOptions.map((animation) => (
               <MaterialButton
@@ -171,10 +185,8 @@ export const ThemeCustomizationPanel: React.FC = () => {
               </MaterialButton>
             ))}
           </div>
-        </div>
-      </MaterialCardContent>
-
-      <MaterialCardFooter>
+        </section>
+      <div className="flex items-center justify-between border-t border-studio-border pt-4">
         <MaterialButton
           variant="secondary"
           onClick={() => {
@@ -190,7 +202,7 @@ export const ThemeCustomizationPanel: React.FC = () => {
         >
           Reset to Defaults
         </MaterialButton>
-      </MaterialCardFooter>
-    </MaterialCard>
+      </div>
+    </div>
   )
 }

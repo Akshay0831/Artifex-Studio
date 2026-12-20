@@ -1,8 +1,9 @@
 import { useState, useEffect, useCallback } from 'react';
-import { useStudioStore } from '../core/useStudioStore';
+import { useStudioStore } from '../../../core/useStudioStore';
 
 export const useAudioComposition = () => {
-  const { sendMessage, lastMessage, yAudio, yExperimental } = useStudioStore();
+  const { sendMessage, lastMessage, featureMaps, yExperimental } = useStudioStore();
+  const yAudio = featureMaps.audio;
   const [isComposing, setIsComposing] = useState(false);
   const [composingLayerIndex, setComposingLayerIndex] = useState<number | null>(null);
   const [compositionProgress, setCompositionProgress] = useState(0);
@@ -35,6 +36,7 @@ export const useAudioComposition = () => {
         const layerName = layers[lastMessage.layer_index]?.name || `Layer ${lastMessage.layer_index}`;
 
         proposals.set(proposalId, {
+          extensionId: 'audio',
           type: 'audio_layer',
           data: resultUrl,
           layerName: layerName,

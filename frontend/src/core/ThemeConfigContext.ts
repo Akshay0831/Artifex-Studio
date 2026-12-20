@@ -33,11 +33,11 @@ export const DEFAULT_THEME: MaterialTheme = {
 }
 
 export const SPACING_MULTIPLIERS: Record<MaterialTheme['spacing'], number> = {
-  tight: 0.875,
+  tight: 0.75,
   normal: 1,
-  comfortable: 1.125,
-  spacious: 1.25,
-  'extra-spacious': 1.375,
+  comfortable: 1.25,
+  spacious: 1.5,
+  'extra-spacious': 1.75,
 }
 
 export const ThemeConfigContext = createContext<ThemeConfigContextType | undefined>(undefined)
@@ -67,53 +67,36 @@ export function loadSavedTheme(): MaterialTheme {
   }
 }
 
-// Material Design spacing scales based on user preference
-export const SPACING_SCALES = {
-  tight: {
-    xs: '0.125rem',
-    sm: '0.25rem',
-    md: '0.5rem',
-    lg: '0.75rem',
-    xl: '1rem',
-    xl2: '1.25rem',
-    xl3: '1.5rem'
-  },
-  normal: {
-    xs: '0.25rem',
-    sm: '0.5rem',
-    md: '1rem',
-    lg: '1.5rem',
-    xl: '2rem',
-    xl2: '2.5rem',
-    xl3: '3rem'
-  },
-  comfortable: {
-    xs: '0.5rem',
-    sm: '1rem',
-    md: '1.5rem',
-    lg: '2rem',
-    xl: '3rem',
-    xl2: '4rem',
-    xl3: '5rem'
-  },
-  spacious: {
-    xs: '0.75rem',
-    sm: '1.5rem',
-    md: '2rem',
-    lg: '3rem',
-    xl: '4rem',
-    xl2: '6rem',
-    xl3: '8rem'
-  },
-  'extra-spacious': {
-    xs: '1rem',
-    sm: '2rem',
-    md: '3rem',
-    lg: '4rem',
-    xl: '6rem',
-    xl2: '8rem',
-    xl3: '12rem'
+const BASE_SPACING_SCALE = {
+  xs: 0.25,
+  sm: 0.5,
+  md: 1,
+  lg: 1.5,
+  xl: 2,
+  xl2: 2.5,
+  xl3: 3,
+} as const
+
+type SpacingScale = { [Key in keyof typeof BASE_SPACING_SCALE]: string }
+
+function createSpacingScale(multiplier: number): SpacingScale {
+  return {
+    xs: `${BASE_SPACING_SCALE.xs * multiplier}rem`,
+    sm: `${BASE_SPACING_SCALE.sm * multiplier}rem`,
+    md: `${BASE_SPACING_SCALE.md * multiplier}rem`,
+    lg: `${BASE_SPACING_SCALE.lg * multiplier}rem`,
+    xl: `${BASE_SPACING_SCALE.xl * multiplier}rem`,
+    xl2: `${BASE_SPACING_SCALE.xl2 * multiplier}rem`,
+    xl3: `${BASE_SPACING_SCALE.xl3 * multiplier}rem`,
   }
+}
+
+export const SPACING_SCALES: Record<MaterialTheme['spacing'], SpacingScale> = {
+  tight: createSpacingScale(SPACING_MULTIPLIERS.tight),
+  normal: createSpacingScale(SPACING_MULTIPLIERS.normal),
+  comfortable: createSpacingScale(SPACING_MULTIPLIERS.comfortable),
+  spacious: createSpacingScale(SPACING_MULTIPLIERS.spacious),
+  'extra-spacious': createSpacingScale(SPACING_MULTIPLIERS['extra-spacious']),
 }
 
 // Corner radius mappings

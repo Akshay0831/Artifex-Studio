@@ -5,12 +5,16 @@ export function usePersistentPanelWidth(
   initialWidth: number,
   minWidth: number,
   maxWidth: number,
+  previousDefaultWidth?: number,
 ) {
   const [width, setWidth] = useState(() => {
     try {
       const savedWidth = Number(localStorage.getItem(storageKey))
       if (Number.isFinite(savedWidth) && savedWidth > 0) {
-        return Math.min(maxWidth, Math.max(minWidth, savedWidth))
+        const restoredWidth = savedWidth === previousDefaultWidth
+          ? initialWidth
+          : savedWidth
+        return Math.min(maxWidth, Math.max(minWidth, restoredWidth))
       }
     } catch {
       // Use the default panel width when browser storage is unavailable.

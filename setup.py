@@ -9,7 +9,7 @@ from pathlib import Path
 
 
 class SetupScript:
-    MIN_PYTHON = (3, 9)
+    MIN_PYTHON = (3, 10)
     MAX_PYTHON_EXCLUSIVE = (3, 13)
 
     def __init__(self):
@@ -24,7 +24,7 @@ class SetupScript:
         self.log(f"Python {sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro} found")
         if not self.MIN_PYTHON <= version < self.MAX_PYTHON_EXCLUSIVE:
             raise RuntimeError(
-                "The alpha build supports Python 3.9 through 3.12. "
+                "The alpha build supports Python 3.10 through 3.12. "
                 "Python 3.13 is not supported by the current dependency constraints."
             )
 

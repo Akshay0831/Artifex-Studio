@@ -76,14 +76,13 @@ echo ""
 # Check for Python interpreter with comprehensive detection
 PYTHON_CMD=""
 PYTHON_VERSION=""
-PYTHON_MIN_VERSION="3.9"
+PYTHON_MIN_VERSION="3.10"
 
 # Try different Python executables in order of preference
 python_candidates=(
     "python3.12"
     "python3.11"
     "python3.10"
-    "python3.9"
     "python3"
     "python"
     "/usr/bin/python3"
@@ -108,7 +107,7 @@ done
 
 if [ -z "$PYTHON_CMD" ]; then
     error_exit "No supported Python interpreter found" \
-        "Install Python 3.9 through 3.12 from https://python.org" \
+        "Install Python 3.10 through 3.12 from https://python.org" \
         "Make sure Python is in your PATH environment variable" \
         "On macOS, you can use: brew install python3"
 fi

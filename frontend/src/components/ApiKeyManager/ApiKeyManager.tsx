@@ -5,7 +5,7 @@ import { Button, Badge } from '@/components/ui/themed'
 import { Alert, AlertDescription } from '@/components/ui/themed'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/themed'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/themed'
-import { Plus, Settings, Key, Trash2, Edit, Copy, CheckCircle, AlertCircle } from 'lucide-react'
+import { Plus, Settings, Key, Trash2, Edit, Copy, CheckCircle } from 'lucide-react'
 import { ApiProfileEditor } from './ApiProfileEditor'
 import { ApiKeySelector } from './ApiKeySelector'
 import { ApiProfile } from '../../types/api'
@@ -51,7 +51,6 @@ export const ApiKeyManager: React.FC = () => {
           
           {state.error && (
             <Alert variant="destructive" className="mb-4">
-              <AlertCircle className="h-4 w-4" />
               <AlertDescription className="text-sm">{state.error}</AlertDescription>
               <div className="mt-2">
                 <Button 

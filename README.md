@@ -24,7 +24,8 @@ Artifex Studio is a local-first creative studio with a React/TypeScript frontend
 
 ## Workspace appearance and layout
 - Theme mode (light, dark, or system), accent, spacing, density, corner radius, and motion settings are persisted locally and configured together in **Theme Settings**. The setting controls the studio theme tokens, spacing utilities, and rem-based sizing; some feature-specific styles still need further tokenization.
-- The controls, editor, and history/activity panels can be dragged between left, center, and right docks, stacked as tabs, collapsed, and resized. The shell's side docks start collapsed to give the active editor room; users can expand them at any time. Their arrangement and widths persist in browser storage; **Reset panel layout** restores the default workspace. Art/Audio control sections and activity sections can also be reordered or collapsed. Labels disappear when a panel is too narrow to show them, with full names available through tooltips and accessibility labels.
+- The controls, editor, and history/activity panels can be dragged between left, center, and right docks, stacked as tabs, and resized. The active panel title fills its dock header; click anywhere on that header to collapse/expand the dock, with the chevron indicating its state. Collapsed docks use a content-fitted rail with a full-size rotated panel icon and vertical label. Both language pickers use theme colors and show each language's short code. Art/Audio control sections and activity sections toggle from their full headings and can be reordered. Layout and widths persist in browser storage; **Reset panel layout** restores the default workspace. Dock and section spacing follow the selected spacing scale.
+- Empty history/variation panels stay hidden. New AI proposals, generated variations, and completed scene analysis automatically reveal their relevant dock or section, scroll it into view, and briefly highlight it; reduced-motion and animation settings are respected.
 - Inside Art Studio, Canvas, Layers, and Tool Options are a second, independent dock workspace. Its side widths adapt to the available editor space, and its widths and panel arrangement persist separately from the outer studio docks. Audio's arranger/mixer and MIDI/effects/waveform inspector remain integrated views rather than independently dockable panels.
 - Audio pattern tools generate deterministic local MIDI templates and rule-based chords from editable notes. They do not call an AI model, analyze references, or render audio; the waveform inspector now reports when no rendered audio buffer is available instead of showing synthetic peaks. The backend still reports audio composition as unavailable.
 - Ollama and LM Studio profiles discover installed models from loopback runtimes and currently support text inference only. Selecting a local profile enables real text-model refinement of Art prompts; without one, the existing prompt expander only appends built-in style terms. Local models do not generate or condition images, compose audio, or analyze references. Audio text-model workflows remain future work.
@@ -46,7 +47,7 @@ The Linux alpha bundle uses CPU-only PyTorch to stay below GitHub's per-file rel
 
 ### Build from source
 1. Clone the repository.
-2. Install Python 3.9–3.12 and Node.js/npm.
+2. Install Python 3.10–3.12 and Node.js/npm.
 3. Run the platform setup script:
    - **Windows**: `setup-windows.bat`
    - **macOS**: `bash setup-macos.sh`
@@ -57,7 +58,7 @@ The Linux alpha bundle uses CPU-only PyTorch to stay below GitHub's per-file rel
 5. Open **http://127.0.0.1:8000**. Do not open the built `index.html` directly.
 
 ### Requirements
-- Python 3.9–3.12; Python 3.13 is not supported by the current NumPy constraint
+- Python 3.10–3.12; Python 3.13 is not supported by the current NumPy constraint
 - Node.js and npm (Node.js 20 is used in CI)
 - Network access on first setup to install dependencies
 
@@ -88,6 +89,22 @@ artifex-studio/
 ├── scripts/          # Deployment and utility scripts
 └── docs/             # Documentation build output (ignored by Git)
 ```
+
+### Core and extension boundaries
+
+- `frontend/src/core` owns the extension contract/host, project persistence,
+  shared project-reference workflows, settings, reusable controls, layout, and
+  error boundaries, plus modality-neutral hooks and UI.
+- `frontend/src/features/art` and `frontend/src/features/audio` own their
+  views, controls, tool lookups, hooks, state defaults, and modality-specific
+  proposal/analysis handlers. Art also owns its AI image-tool panel. Each
+  publishes a typed manifest; Core dispatches through the contract rather than
+  branching on image or audio state.
+- `frontend/src/main.tsx` is the composition root. It registers the application
+  extensions before initializing Core; Core does not import Art or Audio.
+- Shared layout uses the configurable spacing/density tokens. Dock headers are
+  32px high; collapsed rail width fits its icon and vertical label. Default side
+  widths are 264px/224px, while saved custom widths are preserved.
 
 ## Development
 

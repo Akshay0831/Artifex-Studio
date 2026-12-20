@@ -6,6 +6,12 @@ from starlette.requests import Request
 from config.config import Settings
 settings = Settings()
 from routes import art, audio, backup, scaling, config, api_management_router, projects_router, exports_router, templates_router
+from routes.scaling.scaling import (
+    shutdown_event as shutdown_scaling_components,
+    startup_event as startup_scaling_components,
+)
+from routes.plugins import plugins as plugins_router
+from services.plugin_registry import plugin_registry
 from routes.ai_tools import router as ai_tools_router
 from routes.generation import generation_router
 from api.image_processing import router as image_processing_router
@@ -46,6 +52,12 @@ logging.basicConfig(
 )
 logger = logging.getLogger("studio.backend.app")
 
+plugin_registry.register_trusted_entrypoint(
+    "generation_provider",
+    ["generation_provider"],
+    "1.0.0",
+)
+
 @asynccontextmanager
 async def app_lifespan(_app: FastAPI):
     if not websocket_protocol_available():
@@ -53,6 +65,7 @@ async def app_lifespan(_app: FastAPI):
             "WebSocket transport is unavailable. Install backend requirements; "
             "generation requires a WebSocket protocol implementation."
         )
+    await startup_scaling_components()
     status_task = asyncio.create_task(broadcast_status_loop())
     try:
         yield
@@ -62,6 +75,7 @@ async def app_lifespan(_app: FastAPI):
             await status_task
         except asyncio.CancelledError:
             pass
+        await shutdown_scaling_components()
 
 
 app = FastAPI(
@@ -130,6 +144,7 @@ app.include_router(projects_router, prefix="/api")
 app.include_router(exports_router, prefix="/api")
 app.include_router(templates_router, prefix="/api")
 app.include_router(ai_tools_router, prefix="/api")
+app.include_router(plugins_router.router, prefix="/api")
 
 
 

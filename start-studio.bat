@@ -93,7 +93,7 @@ if !EXIT_CODE! neq 0 (
 REM Find Python - try virtual environment first, then system
 if not defined PYTHON_CMD (
     REM Try different Python executables
-    for %%P in (python.exe python3.exe python3.9.exe python3.10.exe python3.11.exe python3.12.exe python3.13.exe) do (
+    for %%P in (python.exe python3.exe python3.10.exe python3.11.exe python3.12.exe) do (
         where %%P >nul 2>&1
         if !errorlevel! equ 0 (
             set "PYTHON_CMD=%%P"
@@ -106,9 +106,9 @@ if not defined PYTHON_CMD (
     exit /b 1
 )
 
-!PYTHON_CMD! -c "import sys; sys.exit(0 if (3, 9) <= sys.version_info[:2] < (3, 13) else 1)" >nul 2>&1
+!PYTHON_CMD! -c "import sys; sys.exit(0 if (3, 10) <= sys.version_info[:2] < (3, 13) else 1)" >nul 2>&1
 if !errorlevel! neq 0 (
-    echo ERROR: Artifex Studio alpha requires Python 3.9 through 3.12.
+    echo ERROR: Artifex Studio alpha requires Python 3.10 through 3.12.
     set EXIT_CODE=1
     goto :CheckDependencies
 )

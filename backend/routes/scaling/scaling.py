@@ -2,7 +2,6 @@
 Scaling Architecture API Routes
 Provides endpoints for horizontal scaling, caching, queue processing, and resource allocation.
 """
-from contextlib import asynccontextmanager
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from typing import Dict, Any, List, Optional
@@ -18,16 +17,7 @@ from utils.resource_allocation.smart_allocator import resource_allocator, Resour
 
 logger = logging.getLogger("studio.backend.scaling")
 
-@asynccontextmanager
-async def scaling_lifespan(_app):
-    await startup_event()
-    try:
-        yield
-    finally:
-        await shutdown_event()
-
-
-router = APIRouter(prefix="/scaling", tags=["scaling"], lifespan=scaling_lifespan)
+router = APIRouter(prefix="/scaling", tags=["scaling"])
 
 # Request/Response Models
 class InstanceCreateRequest(BaseModel):

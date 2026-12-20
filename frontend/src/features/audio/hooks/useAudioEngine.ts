@@ -3,7 +3,7 @@ import * as Tone from 'tone';
 import {
   AudioTrackLayer,
   SongZone,
-} from '../features/audio/types';
+} from '../types';
 
 interface TrackNodes {
   channel: Tone.Channel;

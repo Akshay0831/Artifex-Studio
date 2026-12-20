@@ -1,9 +1,9 @@
 import axios from 'axios';
 import { useEffect, useState } from 'react';
 import * as Y from 'yjs';
-import { EXTENSION_STATE_DEFINITIONS } from '../features/extensionState';
 import { projectsApi } from '../services/api';
 import { ACTIVE_PROJECT_KEY } from './projectState';
+import type { StudioExtension } from './extensions/registry';
 
 interface StudioDocument {
   projectId: string | null;
@@ -28,6 +28,7 @@ let metrics: any = null;
 let isConnected = false;
 let apiSocket: WebSocket | null = null;
 let reconnectTimer: number | null = null;
+let configuredExtensions: readonly StudioExtension[] | null = null;
 let currentDocument = createDocument(null);
 let persistenceReady = false;
 let persistenceStatus: 'loading' | 'ready' | 'saving' | 'error' | 'unassigned' = 'loading';
@@ -42,7 +43,7 @@ const notify = () => listeners.forEach(listener => listener());
 function createDocument(projectId: string | null): StudioDocument {
   const yDoc = new Y.Doc();
   const featureMaps: Record<string, Y.Map<any>> = {};
-  EXTENSION_STATE_DEFINITIONS.forEach(extension => {
+  configuredExtensions?.forEach(extension => {
     featureMaps[extension.stateKey] = yDoc.getMap(extension.stateKey);
   });
   return {
@@ -64,7 +65,7 @@ function createDocument(projectId: string | null): StudioDocument {
 function initializeDocument(state: StudioDocument, update?: Uint8Array | null) {
   if (update) Y.applyUpdate(state.yDoc, update);
 
-  EXTENSION_STATE_DEFINITIONS.forEach(extension => {
+  configuredExtensions?.forEach(extension => {
     const map = state.featureMaps[extension.stateKey];
     if (extension.initialState && map.size === 0) {
       Object.entries(extension.initialState).forEach(([key, value]) => {
@@ -89,6 +90,28 @@ function initializeDocument(state: StudioDocument, update?: Uint8Array | null) {
       state.yHistory.delete(0, state.yHistory.length - 50);
     }
   });
+}
+
+export function configureStudioStoreExtensions(extensions: readonly StudioExtension[]) {
+  if (initializationStarted || configuredExtensions !== null) {
+    throw new Error('Studio extensions must be configured once before store initialization.');
+  }
+  if (extensions.length === 0) {
+    throw new Error('At least one studio extension is required to initialize project state.');
+  }
+
+  const stateKeys = new Set<string>();
+  for (const extension of extensions) {
+    if (!extension.stateKey.trim() || stateKeys.has(extension.stateKey)) {
+      throw new Error(`Studio extension state key '${extension.stateKey}' is invalid or duplicated.`);
+    }
+    stateKeys.add(extension.stateKey);
+  }
+
+  configuredExtensions = Object.freeze([...extensions]);
+  const configuredDocument = createDocument(null);
+  currentDocument.yDoc.destroy();
+  currentDocument = configuredDocument;
 }
 
 function getErrorMessage(error: unknown) {
@@ -283,6 +306,9 @@ function connectApi() {
 
 function initializeStore() {
   if (initializationStarted) return;
+  if (configuredExtensions === null) {
+    throw new Error('Studio extensions must be configured before the project store is initialized.');
+  }
   initializationStarted = true;
   connectApi();
   try {
@@ -302,6 +328,10 @@ function sendApiMessage(message: StudioSocketMessage) {
 }
 
 export const useStudioStore = () => {
+  if (configuredExtensions === null) {
+    throw new Error('Studio extensions must be configured before using the project store.');
+  }
+
   const [, setUpdate] = useState(0);
   useEffect(() => {
     const listener = () => setUpdate(version => version + 1);
@@ -315,8 +345,7 @@ export const useStudioStore = () => {
   return {
     yDoc: currentDocument.yDoc,
     featureMaps: currentDocument.featureMaps,
-    yImage: currentDocument.featureMaps.image,
-    yAudio: currentDocument.featureMaps.audio,
+    extensions: configuredExtensions,
     yPrompt: currentDocument.yPrompt,
     yHistory: currentDocument.yHistory,
     yCollaboration: currentDocument.yCollaboration,

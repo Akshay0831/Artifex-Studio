@@ -2,27 +2,28 @@ import React, { useState, useEffect } from 'react';
 import { ThumbsUp, Loader2, FlaskConical, Globe, Wand2, Palette, Plus, X, FolderOpen } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import { useStudioStore } from '../../core/useStudioStore';
-import { useArtGeneration } from '../../hooks/useArtGeneration';
+import { useArtGeneration } from './hooks/useArtGeneration';
 import { useWorktree } from '../../core/useWorktree';
 import { useProjectConfig } from '../../core/useProjectConfig';
 import { useApiKey } from '../../components/ApiKeyManager/ApiKeyContextValue';
 import { textGenerationApi } from '../../services/api';
-import { useActiveImageTool } from '../../hooks/useImageEditor';
-import { useToolShortcuts } from '../../hooks/useToolShortcuts';
+import { useActiveImageTool } from './hooks/useImageEditor';
+import { useToolShortcuts } from './hooks/useToolShortcuts';
 import { ApiErrorHandler } from '../../utils/apiErrorHandler';
 
-import { StudioSelect, StudioToggle, StudioSlider } from '../../features/common/components/Controls';
+import { StudioSelect, StudioToggle, StudioSlider } from '../../core/ui/Controls';
 import { SidebarSection } from '../../components/lookup/CollapsibleSidebar';
 import { DockSectionStack } from '../../components/layout/DockSectionStack';
-import ArtToolLookup from '../../components/lookup/ArtToolLookup';
+import ArtToolLookup from './ArtToolLookup';
 import type {
   ImagePaletteSettings,
   ImagePaletteSourceReference,
   PaletteMode,
   ProjectReference,
 } from '../../types/api';
-import { ProjectReferenceLibrary } from '../common/ProjectReferenceLibrary';
+import { ProjectReferenceLibrary } from '../../core/projects/ProjectReferenceLibrary';
 import { projectsApi } from '../../services/api';
+import { ThemedAlert } from '../../components/ui/themed/ThemedAlert';
 
 const ART_TOOL_SHORTCUTS = {
   select: 'v',
@@ -54,13 +55,14 @@ const isImagePaletteSourceReference = (
 export const ArtControls: React.FC = () => {
   const {
     yPrompt,
-    yImage,
+    featureMaps,
     yHistory,
     yExperimental,
     lastMessage,
     activateProject,
     flushPersistence,
   } = useStudioStore();
+  const yImage = featureMaps.image;
   const { activeTool, setActiveTool } = useActiveImageTool(yImage);
   const { shortcuts: toolShortcuts, updateShortcut } = useToolShortcuts(
     'studio-art-tool-shortcuts:v1',
@@ -82,11 +84,13 @@ export const ArtControls: React.FC = () => {
     generationError,
     variations, 
     variationSettings,
+    generationRevision,
     generate, 
     cancel, 
     numVariations, 
     setNumVariations,
-    model
+    model,
+    providerId,
   } = useArtGeneration();
 
   const [prompt, setPrompt] = useState('');
@@ -249,6 +253,7 @@ export const ArtControls: React.FC = () => {
       const proposalId = `art-${Date.now()}`;
       const proposals = yExperimental.get('proposals') as any;
       proposals.set(proposalId, {
+        extensionId: 'art',
         type: 'image_generate',
         data: data,
         confidence: 1.0,
@@ -354,12 +359,12 @@ export const ArtControls: React.FC = () => {
 
   const models = [
     { id: 'sdxl', name: 'Stable Diffusion XL', description: 'Fast, high quality' },
-    { id: 'flux', name: 'FLUX.2-Klein', description: 'State-of-the-art detail' },
+    { id: 'flux', name: 'FLUX.1 Schnell', description: 'State-of-the-art detail' },
   ];
 
   return (
     <div className="h-full min-h-0 overflow-y-auto custom-scrollbar bg-studio-panel">
-      <DockSectionStack storageKey="studio-art-sections:v1" className="space-y-2">
+      <DockSectionStack storageKey="studio-art-sections:v1">
           {/* Tool Selection Section */}
           <SidebarSection title="Tools" icon={Wand2}>
             <ArtToolLookup
@@ -390,22 +395,18 @@ export const ArtControls: React.FC = () => {
           </SidebarSection>
 
           {/* Model-Specific Tools */}
-          {model === 'flux' && (
+          {(providerId === null || providerId === 'diffusers') && model === 'flux' && (
             <SidebarSection title="Flux Tools" icon={Globe}>
-              <div className="bg-blue-900/10 border border-blue-900/30 rounded p-3 flex flex-col gap-2">
-                <label className="text-[9px] font-bold text-blue-400 uppercase tracking-widest">Flux Tools</label>
+              <div className="flex flex-col gap-2 rounded border border-blue-900/30 bg-blue-900/10 p-3">
                 <StudioToggle label="Ultra Detail" yMap={yPrompt} stateKey="ultra_detail" />
-                <StudioToggle label="Pro Refiner" yMap={yPrompt} stateKey="pro_refiner" />
               </div>
             </SidebarSection>
           )}
 
-          {model === 'sdxl' && (
+          {(providerId === null || providerId === 'diffusers') && model === 'sdxl' && (
             <SidebarSection title="SDXL Optimizers" icon={FlaskConical}>
-              <div className="bg-orange-900/10 border border-orange-900/30 rounded p-3 flex flex-col gap-2">
-                <label className="text-[9px] font-bold text-orange-400 uppercase tracking-widest">SDXL Optimizers</label>
+              <div className="flex flex-col gap-2 rounded border border-orange-900/30 bg-orange-900/10 p-3">
                 <StudioToggle label="Fast Mode" yMap={yPrompt} stateKey="fast_mode" />
-                <StudioToggle label="High VRAM" yMap={yPrompt} stateKey="high_vram" />
               </div>
             </SidebarSection>
           )}
@@ -482,7 +483,7 @@ export const ArtControls: React.FC = () => {
                           yPrompt?.delete('paletteSourceReference');
                         }
                       }}
-                      className="bg-black/40 border border-studio-border rounded px-2 py-1 text-xs normal-case"
+                      className="studio-native-select rounded px-2 py-1 text-xs normal-case"
                     >
                       <option value="off">Unrestricted</option>
                       <option value="maximum">Maximum colors</option>
@@ -589,6 +590,30 @@ export const ArtControls: React.FC = () => {
                 </div>
               </SidebarSection>
 
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-studio-text-dim">
+                  Output variations
+                </span>
+                <div role="group" aria-label="Number of output variations" className="flex gap-1">
+                  {[1, 4, 9].map(count => (
+                    <button
+                      key={count}
+                      type="button"
+                      aria-pressed={numVariations === count}
+                      title={`Generate ${count} variation${count === 1 ? '' : 's'}`}
+                      onClick={() => setNumVariations(count)}
+                      className={`min-w-7 rounded px-2 py-1 text-[9px] font-bold ${
+                        numVariations === count
+                          ? 'bg-studio-accent text-white'
+                          : 'bg-black/20 text-studio-text-dim hover:bg-studio-hover'
+                      }`}
+                    >
+                      {count}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               {/* Generate and unavailable feature controls */}
               <button 
                 onClick={handleGenerate}
@@ -606,16 +631,14 @@ export const ArtControls: React.FC = () => {
                 INPAINT MASK AREA - UNAVAILABLE
               </button>
               {generationError && (
-                <p role="alert" className="text-xs text-red-400">
-                  {generationError}
-                </p>
+                <ThemedAlert variant="destructive" className="p-2 text-xs">{generationError}</ThemedAlert>
               )}
               <label className="flex items-center justify-between text-[9px] font-bold uppercase text-studio-text-dim">
                 Output target
                 <select
                   value={targetWorktree}
                   onChange={event => setTargetWorktree(event.target.value as 'main' | 'experimental')}
-                  className="bg-black/40 border border-studio-border rounded px-2 py-1 text-xs normal-case"
+                  className="studio-native-select rounded px-2 py-1 text-xs normal-case"
                 >
                   <option value="main">Main canvas</option>
                   <option value="experimental">Experimental review</option>
@@ -624,33 +647,36 @@ export const ArtControls: React.FC = () => {
             </div>
           </SidebarSection>
 
-          {/* Variations Section */}
-          <SidebarSection title="Variations" icon={ThumbsUp}>
-            <div className="flex flex-col gap-2 flex-1">
-              <div className="flex items-center justify-between">
-                <label className="text-[10px] font-bold text-studio-text-dim uppercase tracking-wider">Variations</label>
-                <div className="flex gap-1">
-                  {[1, 4, 9].map(n => (
-                    <button key={n} onClick={() => setNumVariations(n)} className={`px-2 py-0.5 text-[9px] rounded ${numVariations === n ? 'bg-studio-accent text-white' : 'bg-black/20 text-studio-text-dim'}`}>{n}</button>
+          {(isGenerating || variations.some(Boolean)) && (
+            <SidebarSection
+              title="Generated Variations"
+              icon={ThumbsUp}
+              attentionKey={generationRevision > 0 ? generationRevision : undefined}
+            >
+              <div className="flex flex-col gap-2 flex-1">
+                <div className={`grid gap-2 flex-1 overflow-y-auto content-start ${numVariations === 1 ? 'grid-cols-1' : numVariations <= 4 ? 'grid-cols-2' : 'grid-cols-3'}`}>
+                  {new Array(numVariations).fill(0).map((_, i) => (
+                    <div key={i} className="aspect-square bg-black/40 rounded border border-studio-border relative overflow-hidden flex items-center justify-center">
+                      {variations[i] ? (
+                        <>
+                          <img src={`data:image/png;base64,${variations[i]}`} className="w-full h-full object-contain" alt={`Generated variation ${i + 1}`} />
+                          <button
+                            type="button"
+                            aria-label={`Use generated variation ${i + 1}`}
+                            title={`Use variation ${i + 1} on the canvas`}
+                            onClick={() => promote(variations[i], variationSettings[i] || paletteSettings())}
+                            className="absolute inset-0 bg-black/60 opacity-0 hover:opacity-100 focus-visible:opacity-100 transition-opacity flex items-center justify-center"
+                          >
+                            <ThumbsUp size={14} className="text-white" />
+                          </button>
+                        </>
+                      ) : isGenerating && <Loader2 size={12} className="animate-spin text-studio-accent" />}
+                    </div>
                   ))}
                 </div>
               </div>
-              <div className={`grid gap-2 flex-1 overflow-y-auto content-start ${numVariations === 1 ? 'grid-cols-1' : numVariations <= 4 ? 'grid-cols-2' : 'grid-cols-3'}`}>
-                {new Array(numVariations).fill(0).map((_, i) => (
-                  <div key={i} className="aspect-square bg-black/40 rounded border border-studio-border relative overflow-hidden flex items-center justify-center">
-                    {variations[i] ? (
-                      <>
-                        <img src={`data:image/png;base64,${variations[i]}`} className="w-full h-full object-contain" alt="" />
-                        <button onClick={() => promote(variations[i], variationSettings[i] || paletteSettings())} className="absolute inset-0 bg-black/60 opacity-0 hover:opacity-100 transition-opacity flex items-center justify-center">
-                          <ThumbsUp size={14} className="text-white" />
-                        </button>
-                      </>
-                    ) : isGenerating && <Loader2 size={12} className="animate-spin text-studio-accent" />}
-                  </div>
-                ))}
-              </div>
-            </div>
-          </SidebarSection>
+            </SidebarSection>
+          )}
       </DockSectionStack>
     </div>
   );

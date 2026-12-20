@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Brush, Eraser, MousePointer2, Search, Square, Type, Crop, BoxSelect } from 'lucide-react'
-import { ToolType } from '../../features/art/types'
-import type { ToolShortcutMap } from '../../hooks/useToolShortcuts'
-import ToolLookup, { type Tool } from './ToolLookup'
+import { ToolType } from './types'
+import type { ToolShortcutMap } from './hooks/useToolShortcuts'
+import ToolLookup, { type Tool } from '../../components/lookup/ToolLookup'
 
 const artTools: Tool[] = [
   {

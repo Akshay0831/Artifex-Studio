@@ -2,7 +2,6 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { Canvas } from 'fabric';
 import * as fabric from 'fabric';
 import { 
-  FolderOpen, 
   Lock, 
   Unlock, 
   Eye, 
@@ -66,10 +65,8 @@ const LayerManager: React.FC<LayerManagerProps> = ({ canvas, onLayerSelect }) =>
     setLayers(canvasLayers);
 
     const activeObj = canvas.getActiveObject();
-    if (activeObj) {
-      const idx = objects.indexOf(activeObj);
-      if (idx !== -1) setSelectedLayerIndex(idx);
-    }
+    const activeIndex = activeObj ? objects.indexOf(activeObj) : -1;
+    setSelectedLayerIndex(activeIndex !== -1 ? activeIndex : null);
   }, [canvas]);
 
   useEffect(() => {
@@ -237,20 +234,20 @@ const LayerManager: React.FC<LayerManagerProps> = ({ canvas, onLayerSelect }) =>
 
   return (
     <div className="w-full h-full bg-studio-background flex flex-col text-studio-text select-none">
-      {/* Header */}
-      <div className="flex items-center justify-between p-3 border-b border-studio-border bg-studio-header">
-        <div className="flex items-center gap-2">
-          <FolderOpen size={16} className="text-studio-accent" />
-          <span className="text-xs font-bold uppercase tracking-wider text-studio-text">Layers</span>
-          <span className="text-[10px] text-studio-text-dim bg-studio-panel px-1.5 py-0.5 rounded-full border border-studio-border">
-            {layers.length}
-          </span>
-        </div>
+      <div className="flex items-center justify-end gap-2 border-b border-studio-border bg-studio-header p-1.5">
+        <span
+          className="rounded-full border border-studio-border bg-studio-panel px-1.5 py-0.5 text-[10px] text-studio-text-dim"
+          aria-label={`${layers.length} layers`}
+          title={`${layers.length} layers`}
+        >
+          {layers.length}
+        </span>
         <div className="flex items-center gap-1">
           <button
             onClick={createLayer}
             className="p-1 hover:bg-studio-hover rounded text-studio-accent transition-colors"
             title="Create new layer"
+            aria-label="Create new layer"
             type="button"
           >
             <Plus size={16} />

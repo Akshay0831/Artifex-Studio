@@ -13,8 +13,8 @@ else
     exit 1
 fi
 
-if ! "$PYTHON_CMD" -c 'import sys; raise SystemExit(0 if (3, 9) <= sys.version_info[:2] < (3, 13) else 1)'; then
-    echo "ERROR: Artifex Studio alpha requires Python 3.9 through 3.12." >&2
+if ! "$PYTHON_CMD" -c 'import sys; raise SystemExit(0 if (3, 10) <= sys.version_info[:2] < (3, 13) else 1)'; then
+    echo "ERROR: Artifex Studio alpha requires Python 3.10 through 3.12." >&2
     exit 1
 fi
 

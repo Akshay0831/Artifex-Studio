@@ -1,25 +1,53 @@
-import { Terminal, History, RotateCcw, FlaskConical, Check, X, Key, Bot } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Terminal, History, RotateCcw, FlaskConical, Check, X, Key } from 'lucide-react';
 import * as Y from 'yjs';
-import type { ExtensionManifest } from '../features/registry';
+import type { StudioExtension } from '../core/extensions/registry';
 import { useStudioStore } from '../core/useStudioStore';
 import { useWorktree } from '../core/useWorktree';
-import { ApiKeySidebar } from '../features/common/ApiKeySidebar';
+import { ApiKeySidebar } from '../core/settings/ApiKeySidebar';
 import { SidebarSection } from './lookup/CollapsibleSidebar';
 import { DockSectionStack } from './layout/DockSectionStack';
 import { TruncatedText } from './common/TruncatedText';
-import { AiToolAssistant } from '../features/tools/AiToolAssistant';
 
 interface ChatPanelProps {
-  activeExtension: ExtensionManifest;
+  activeExtension: StudioExtension;
   onOpenProfiles: () => void;
+  onProposalAdded: (proposalId: string) => void;
 }
 
-const ChatPanel: React.FC<ChatPanelProps> = ({ activeExtension, onOpenProfiles }) => {
+const ChatPanel: React.FC<ChatPanelProps> = ({ activeExtension, onOpenProfiles, onProposalAdded }) => {
   const { yHistory } = useStudioStore();
   const { proposals, activeProposalId, startReview, commitProposal, discardProposal } = useWorktree();
+  const ActivityPanel = activeExtension.activityPanel;
   const history = yHistory?.toArray() || [];
 
-  const proposalList = proposals ? Array.from((proposals as Y.Map<any>).entries()).map(([id, data]: [string, any]) => ({ id, ...data })) : [];
+  const [proposalList, setProposalList] = useState<Array<Record<string, any> & { id: string }>>([]);
+  const [proposalAttentionKey, setProposalAttentionKey] = useState<string>();
+  const knownProposalIds = useRef(new Set<string>());
+
+  useEffect(() => {
+    if (!(proposals instanceof Y.Map)) {
+      setProposalList([]);
+      return;
+    }
+    const update = () => {
+      setProposalList(
+        Array.from(proposals.entries()).map(([id, data]: [string, any]) => ({ id, ...data })),
+      );
+    };
+    proposals.observe(update);
+    update();
+    return () => proposals.unobserve(update);
+  }, [proposals]);
+
+  useEffect(() => {
+    const added = proposalList.filter(proposal => !knownProposalIds.current.has(proposal.id));
+    if (added.length === 0) return;
+    added.forEach(proposal => knownProposalIds.current.add(proposal.id));
+    const latestProposalId = added[added.length - 1].id;
+    setProposalAttentionKey(latestProposalId);
+    onProposalAdded(latestProposalId);
+  }, [proposalList, onProposalAdded]);
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-studio-panel">
@@ -34,17 +62,20 @@ const ChatPanel: React.FC<ChatPanelProps> = ({ activeExtension, onOpenProfiles }
           </SidebarSection>
         )}
 
-        <SidebarSection id="ai-tool-assistant" title="AI Agent Tools" icon={Bot}>
-          <AiToolAssistant />
-        </SidebarSection>
+        {ActivityPanel && <ActivityPanel />}
 
         {proposalList.length > 0 && (
-          <SidebarSection id="active-proposals" title="Active Proposals" icon={FlaskConical}>
+          <SidebarSection
+            id="active-proposals"
+            title="Active Proposals"
+            icon={FlaskConical}
+            attentionKey={proposalAttentionKey}
+          >
             <div className="flex flex-col gap-2">
               {proposalList.map((proposal) => (
                 <div
                   key={proposal.id}
-                  className={`bg-studio-panel-darker border rounded p-2 flex flex-col gap-2 transition-all ${activeProposalId === proposal.id ? 'border-studio-accent-orange ring-1 ring-studio-accent-orange/30 shadow-lg' : 'border-studio-border/50 hover:border-studio-accent-orange/50'}`}
+                  className={`bg-studio-panel-darker border rounded p-2 flex flex-col gap-2 transition-all ${activeProposalId === proposal.id || proposalAttentionKey === proposal.id ? 'border-studio-accent-orange ring-1 ring-studio-accent-orange/30 shadow-lg' : 'border-studio-border/50 hover:border-studio-accent-orange/50'}`}
                 >
                   <div className="flex items-center justify-between">
                     <span className="text-[9px] font-bold text-studio-accent-orange uppercase">{proposal.type}</span>
@@ -83,21 +114,22 @@ const ChatPanel: React.FC<ChatPanelProps> = ({ activeExtension, onOpenProfiles }
           </SidebarSection>
         )}
 
-        <SidebarSection id="project-history" title="Project History" icon={History}>
-          <div className="flex flex-col gap-2">
-            {history.slice().reverse().map((item: any, i) => (
-              <div key={i} className="bg-studio-panel-darker border border-studio-border/50 rounded p-2 flex flex-col gap-2 hover:border-studio-accent/50 transition-colors group">
-                <div className="flex items-center justify-between">
-                  <span className="text-[9px] font-bold text-studio-accent uppercase">{item.type}</span>
-                  <button className="opacity-0 group-hover:opacity-100 transition-opacity"><RotateCcw size={10} className="text-studio-text-dim hover:text-white" /></button>
+        {history.length > 0 && (
+          <SidebarSection id="project-history" title="Project History" icon={History}>
+            <div className="flex flex-col gap-2">
+              {history.slice().reverse().map((item: any, i) => (
+                <div key={i} className="bg-studio-panel-darker border border-studio-border/50 rounded p-2 flex flex-col gap-2 hover:border-studio-accent/50 transition-colors group">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[9px] font-bold text-studio-accent uppercase">{item.type}</span>
+                    <button className="opacity-0 group-hover:opacity-100 transition-opacity"><RotateCcw size={10} className="text-studio-text-dim hover:text-white" /></button>
+                  </div>
+                  {item.preview && <img src={item.preview} className="w-full h-12 object-cover rounded border border-white/5" alt="" />}
+                  <TruncatedText text={`"${item.label}"`} className="text-[9px] italic text-studio-text-dim" />
                 </div>
-                {item.preview && <img src={item.preview} className="w-full h-12 object-cover rounded border border-white/5" alt="" />}
-                <TruncatedText text={`"${item.label}"`} className="text-[9px] italic text-studio-text-dim" />
-              </div>
-            ))}
-            {history.length === 0 && <div className="text-[9px] text-center text-studio-text-dim py-4 italic">No history yet</div>}
-          </div>
-        </SidebarSection>
+              ))}
+            </div>
+          </SidebarSection>
+        )}
       </DockSectionStack>
 
       <div className="h-20 border-t border-studio-border p-3 bg-studio-header flex flex-col gap-1 overflow-y-auto custom-scrollbar">

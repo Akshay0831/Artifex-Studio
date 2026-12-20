@@ -4,8 +4,8 @@ import {
   Piano, Drum, Guitar, Headphones, AudioLines, AudioWaveform,
   Download, RotateCw, Minus, Radio, Equal, FileVolume, FileAudio, Save
 } from 'lucide-react';
-import ToolLookup from './ToolLookup';
-import { MaterialButton } from '../common/MaterialButton';
+import ToolLookup from '../../components/lookup/ToolLookup';
+import { MaterialButton } from '../../components/common/MaterialButton';
 
 interface Tool {
   id: string;

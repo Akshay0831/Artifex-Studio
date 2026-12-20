@@ -1,0 +1,1567 @@
+{
+  "$defs": {
+    "AdapterReference": {
+      "additionalProperties": false,
+      "properties": {
+        "adapter_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+          "title": "Adapter Id",
+          "type": "string"
+        },
+        "adapter_hash": {
+          "pattern": "^[a-f0-9]{64}$",
+          "title": "Adapter Hash",
+          "type": "string"
+        },
+        "strength": {
+          "maximum": 2.0,
+          "minimum": 0.0,
+          "title": "Strength",
+          "type": "number"
+        }
+      },
+      "required": [
+        "adapter_id",
+        "adapter_hash",
+        "strength"
+      ],
+      "title": "AdapterReference",
+      "type": "object"
+    },
+    "AlphaPolicy": {
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "enum": [
+            "binary",
+            "preserve",
+            "discard"
+          ],
+          "title": "Mode",
+          "type": "string"
+        }
+      },
+      "required": [
+        "mode"
+      ],
+      "title": "AlphaPolicy",
+      "type": "object"
+    },
+    "AssetPackCandidateApprovalV1": {
+      "additionalProperties": false,
+      "properties": {
+        "candidate_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+          "title": "Candidate Id",
+          "type": "string"
+        },
+        "provider_recipe_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+          "title": "Provider Recipe Id",
+          "type": "string"
+        },
+        "checksum": {
+          "pattern": "^[a-f0-9]{64}$",
+          "title": "Checksum",
+          "type": "string"
+        },
+        "status": {
+          "const": "approved",
+          "title": "Status",
+          "type": "string"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "maxLength": 500,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reason"
+        },
+        "reviewed_at": {
+          "minimum": 0.0,
+          "title": "Reviewed At",
+          "type": "number"
+        },
+        "validation_report": {
+          "$ref": "#/$defs/CandidateValidationReportV1"
+        }
+      },
+      "required": [
+        "candidate_id",
+        "provider_recipe_id",
+        "checksum",
+        "status",
+        "reviewed_at",
+        "validation_report"
+      ],
+      "title": "AssetPackCandidateApprovalV1",
+      "type": "object"
+    },
+    "AssetPackManifest": {
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "const": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "pack_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+          "title": "Pack Id",
+          "type": "string"
+        },
+        "style_profile_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+          "title": "Style Profile Id",
+          "type": "string"
+        },
+        "rig_recipe_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+          "title": "Rig Recipe Id",
+          "type": "string"
+        },
+        "variant_set_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+          "title": "Variant Set Id",
+          "type": "string"
+        },
+        "channel_profile_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+          "title": "Channel Profile Id",
+          "type": "string"
+        },
+        "palette_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+          "title": "Palette Id",
+          "type": "string"
+        },
+        "checksums_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+          "title": "Checksums Id",
+          "type": "string"
+        },
+        "files": {
+          "items": {
+            "maxLength": 512,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*$",
+            "type": "string"
+          },
+          "maxItems": 4096,
+          "minItems": 1,
+          "title": "Files",
+          "type": "array"
+        },
+        "parts": {
+          "items": {
+            "$ref": "#/$defs/PartFileReference"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "title": "Parts",
+          "type": "array"
+        }
+      },
+      "required": [
+        "schema_version",
+        "pack_id",
+        "style_profile_id",
+        "rig_recipe_id",
+        "variant_set_id",
+        "channel_profile_id",
+        "palette_id",
+        "checksums_id",
+        "files",
+        "parts"
+      ],
+      "title": "AssetPackManifest",
+      "type": "object"
+    },
+    "AssetSlotV1": {
+      "additionalProperties": false,
+      "properties": {
+        "slot_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+          "title": "Slot Id",
+          "type": "string"
+        },
+        "part_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+          "title": "Part Id",
+          "type": "string"
+        },
+        "bone_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+          "title": "Bone Id",
+          "type": "string"
+        },
+        "width": {
+          "maximum": 1024,
+          "minimum": 16,
+          "title": "Width",
+          "type": "integer"
+        },
+        "height": {
+          "maximum": 1024,
+          "minimum": 16,
+          "title": "Height",
+          "type": "integer"
+        },
+        "anchor": {
+          "$ref": "#/$defs/PixelAnchor"
+        },
+        "allowed_opaque_bounds": {
+          "$ref": "#/$defs/PixelBounds"
+        },
+        "required_channels": {
+          "items": {
+            "enum": [
+              "base_rgb",
+              "primary",
+              "secondary",
+              "tertiary",
+              "depth",
+              "normal",
+              "alpha"
+            ],
+            "type": "string"
+          },
+          "maxItems": 7,
+          "minItems": 1,
+          "title": "Required Channels",
+          "type": "array"
+        },
+        "prompt": {
+          "maxLength": 1000,
+          "minLength": 1,
+          "title": "Prompt",
+          "type": "string"
+        },
+        "negative_prompt": {
+          "default": "",
+          "maxLength": 500,
+          "title": "Negative Prompt",
+          "type": "string"
+        },
+        "candidate_count": {
+          "maximum": 16,
+          "minimum": 1,
+          "title": "Candidate Count",
+          "type": "integer"
+        },
+        "retry_count": {
+          "maximum": 10,
+          "minimum": 0,
+          "title": "Retry Count",
+          "type": "integer"
+        },
+        "validation_rules": {
+          "items": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+            "type": "string"
+          },
+          "maxItems": 64,
+          "title": "Validation Rules",
+          "type": "array"
+        }
+      },
+      "required": [
+        "slot_id",
+        "part_id",
+        "bone_id",
+        "width",
+        "height",
+        "anchor",
+        "allowed_opaque_bounds",
+        "required_channels",
+        "prompt",
+        "candidate_count",
+        "retry_count"
+      ],
+      "title": "AssetSlotV1",
+      "type": "object"
+    },
+    "BoneDefinition": {
+      "additionalProperties": false,
+      "properties": {
+        "bone_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+          "title": "Bone Id",
+          "type": "string"
+        },
+        "parent_bone_id": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Parent Bone Id"
+        },
+        "rest_x": {
+          "title": "Rest X",
+          "type": "number"
+        },
+        "rest_y": {
+          "title": "Rest Y",
+          "type": "number"
+        },
+        "rest_rotation_degrees": {
+          "title": "Rest Rotation Degrees",
+          "type": "number"
+        },
+        "tip_length": {
+          "minimum": 0.0,
+          "title": "Tip Length",
+          "type": "number"
+        }
+      },
+      "required": [
+        "bone_id",
+        "rest_x",
+        "rest_y",
+        "rest_rotation_degrees",
+        "tip_length"
+      ],
+      "title": "BoneDefinition",
+      "type": "object"
+    },
+    "CandidateValidationReportV1": {
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "const": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "candidate_checksum": {
+          "pattern": "^[a-f0-9]{64}$",
+          "title": "Candidate Checksum",
+          "type": "string"
+        },
+        "result": {
+          "enum": [
+            "passed",
+            "failed"
+          ],
+          "title": "Result",
+          "type": "string"
+        },
+        "checks": {
+          "items": {
+            "$ref": "#/$defs/ValidationCheckV1"
+          },
+          "maxItems": 16,
+          "minItems": 1,
+          "title": "Checks",
+          "type": "array"
+        }
+      },
+      "required": [
+        "schema_version",
+        "candidate_checksum",
+        "result",
+        "checks"
+      ],
+      "title": "CandidateValidationReportV1",
+      "type": "object"
+    },
+    "ChannelDefinition": {
+      "additionalProperties": false,
+      "properties": {
+        "channel_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+          "title": "Channel Id",
+          "type": "string"
+        },
+        "role": {
+          "enum": [
+            "base_rgb",
+            "primary",
+            "secondary",
+            "tertiary",
+            "depth",
+            "normal",
+            "alpha"
+          ],
+          "title": "Role",
+          "type": "string"
+        },
+        "encoding": {
+          "enum": [
+            "rgba",
+            "grayscale",
+            "indexed",
+            "binary"
+          ],
+          "title": "Encoding",
+          "type": "string"
+        },
+        "width": {
+          "maximum": 1024,
+          "minimum": 16,
+          "title": "Width",
+          "type": "integer"
+        },
+        "height": {
+          "maximum": 1024,
+          "minimum": 16,
+          "title": "Height",
+          "type": "integer"
+        },
+        "range_min": {
+          "maximum": 65535,
+          "minimum": 0,
+          "title": "Range Min",
+          "type": "integer"
+        },
+        "range_max": {
+          "maximum": 65535,
+          "minimum": 0,
+          "title": "Range Max",
+          "type": "integer"
+        },
+        "required": {
+          "title": "Required",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "channel_id",
+        "role",
+        "encoding",
+        "width",
+        "height",
+        "range_min",
+        "range_max",
+        "required"
+      ],
+      "title": "ChannelDefinition",
+      "type": "object"
+    },
+    "ChannelProfileV1": {
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "const": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "channel_profile_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+          "title": "Channel Profile Id",
+          "type": "string"
+        },
+        "channels": {
+          "items": {
+            "$ref": "#/$defs/ChannelDefinition"
+          },
+          "maxItems": 64,
+          "minItems": 1,
+          "title": "Channels",
+          "type": "array"
+        },
+        "depth_map_metadata": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DepthMapMetadataV1"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "normal_map_metadata": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NormalMapMetadataV1"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "schema_version",
+        "channel_profile_id",
+        "channels"
+      ],
+      "title": "ChannelProfileV1",
+      "type": "object"
+    },
+    "ChecksumsV1": {
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "const": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "checksums_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+          "title": "Checksums Id",
+          "type": "string"
+        },
+        "files": {
+          "maxProperties": 4096,
+          "minProperties": 1,
+          "patternProperties": {
+            "^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*$": {
+              "pattern": "^[a-f0-9]{64}$",
+              "type": "string"
+            }
+          },
+          "propertyNames": {
+            "maxLength": 512,
+            "minLength": 1
+          },
+          "title": "Files",
+          "type": "object"
+        }
+      },
+      "required": [
+        "schema_version",
+        "checksums_id",
+        "files"
+      ],
+      "title": "ChecksumsV1",
+      "type": "object"
+    },
+    "CustomNodeRequirement": {
+      "additionalProperties": false,
+      "properties": {
+        "node_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+          "title": "Node Id",
+          "type": "string"
+        },
+        "version": {
+          "pattern": "^\\d+\\.\\d+\\.\\d+$",
+          "title": "Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "node_id",
+        "version"
+      ],
+      "title": "CustomNodeRequirement",
+      "type": "object"
+    },
+    "DepthMapMetadataV1": {
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "const": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "near_value": {
+          "maximum": 65535,
+          "minimum": 0,
+          "title": "Near Value",
+          "type": "integer"
+        },
+        "far_value": {
+          "maximum": 65535,
+          "minimum": 0,
+          "title": "Far Value",
+          "type": "integer"
+        },
+        "invert_source": {
+          "title": "Invert Source",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "schema_version",
+        "near_value",
+        "far_value",
+        "invert_source"
+      ],
+      "title": "DepthMapMetadataV1",
+      "type": "object"
+    },
+    "NormalMapMetadataV1": {
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "const": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "coordinate_space": {
+          "const": "image_tangent",
+          "title": "Coordinate Space",
+          "type": "string"
+        },
+        "x_positive": {
+          "const": "right",
+          "title": "X Positive",
+          "type": "string"
+        },
+        "y_positive": {
+          "const": "up",
+          "title": "Y Positive",
+          "type": "string"
+        },
+        "z_positive": {
+          "const": "toward_viewer",
+          "title": "Z Positive",
+          "type": "string"
+        },
+        "channel_order": {
+          "const": "rgb_xyz",
+          "title": "Channel Order",
+          "type": "string"
+        },
+        "value_encoding": {
+          "const": "unorm8",
+          "title": "Value Encoding",
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema_version",
+        "coordinate_space",
+        "x_positive",
+        "y_positive",
+        "z_positive",
+        "channel_order",
+        "value_encoding"
+      ],
+      "title": "NormalMapMetadataV1",
+      "type": "object"
+    },
+    "PalettePolicy": {
+      "additionalProperties": false,
+      "properties": {
+        "palette_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+          "title": "Palette Id",
+          "type": "string"
+        },
+        "max_colors": {
+          "maximum": 256,
+          "minimum": 1,
+          "title": "Max Colors",
+          "type": "integer"
+        },
+        "dither": {
+          "title": "Dither",
+          "type": "boolean"
+        },
+        "preserve_alpha": {
+          "title": "Preserve Alpha",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "palette_id",
+        "max_colors",
+        "dither",
+        "preserve_alpha"
+      ],
+      "title": "PalettePolicy",
+      "type": "object"
+    },
+    "PaletteV1": {
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "const": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "palette_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+          "title": "Palette Id",
+          "type": "string"
+        },
+        "colors": {
+          "items": {
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "type": "string"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "title": "Colors",
+          "type": "array"
+        },
+        "max_colors": {
+          "anyOf": [
+            {
+              "maximum": 256,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Colors"
+        },
+        "dither": {
+          "title": "Dither",
+          "type": "boolean"
+        },
+        "preserve_alpha": {
+          "title": "Preserve Alpha",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "schema_version",
+        "palette_id",
+        "colors",
+        "dither",
+        "preserve_alpha"
+      ],
+      "title": "PaletteV1",
+      "type": "object"
+    },
+    "PartFileReference": {
+      "additionalProperties": false,
+      "properties": {
+        "part_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+          "title": "Part Id",
+          "type": "string"
+        },
+        "variant_id": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Variant Id"
+        },
+        "approval": {
+          "$ref": "#/$defs/AssetPackCandidateApprovalV1"
+        },
+        "base_path": {
+          "maxLength": 512,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*$",
+          "title": "Base Path",
+          "type": "string"
+        },
+        "channel_paths": {
+          "additionalProperties": {
+            "maxLength": 512,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*$",
+            "type": "string"
+          },
+          "maxProperties": 5,
+          "minProperties": 1,
+          "propertyNames": {
+            "enum": [
+              "base_rgb",
+              "primary",
+              "secondary",
+              "tertiary",
+              "alpha"
+            ]
+          },
+          "title": "Channel Paths",
+          "type": "object"
+        },
+        "depth_path": {
+          "anyOf": [
+            {
+              "maxLength": 512,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Depth Path"
+        },
+        "normal_path": {
+          "anyOf": [
+            {
+              "maxLength": 512,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Normal Path"
+        },
+        "preview_path": {
+          "anyOf": [
+            {
+              "maxLength": 512,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Preview Path"
+        }
+      },
+      "required": [
+        "part_id",
+        "approval",
+        "base_path",
+        "channel_paths"
+      ],
+      "title": "PartFileReference",
+      "type": "object"
+    },
+    "PixelAnchor": {
+      "additionalProperties": false,
+      "properties": {
+        "x": {
+          "minimum": 0,
+          "title": "X",
+          "type": "integer"
+        },
+        "y": {
+          "minimum": 0,
+          "title": "Y",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "x",
+        "y"
+      ],
+      "title": "PixelAnchor",
+      "type": "object"
+    },
+    "PixelBounds": {
+      "additionalProperties": false,
+      "properties": {
+        "min_x": {
+          "minimum": 0,
+          "title": "Min X",
+          "type": "integer"
+        },
+        "min_y": {
+          "minimum": 0,
+          "title": "Min Y",
+          "type": "integer"
+        },
+        "max_x": {
+          "minimum": 0,
+          "title": "Max X",
+          "type": "integer"
+        },
+        "max_y": {
+          "minimum": 0,
+          "title": "Max Y",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "min_x",
+        "min_y",
+        "max_x",
+        "max_y"
+      ],
+      "title": "PixelBounds",
+      "type": "object"
+    },
+    "PixelGrid": {
+      "additionalProperties": false,
+      "properties": {
+        "native_width": {
+          "maximum": 1024,
+          "minimum": 16,
+          "title": "Native Width",
+          "type": "integer"
+        },
+        "native_height": {
+          "maximum": 1024,
+          "minimum": 16,
+          "title": "Native Height",
+          "type": "integer"
+        },
+        "pixel_size": {
+          "maximum": 64,
+          "minimum": 1,
+          "title": "Pixel Size",
+          "type": "integer"
+        },
+        "render_scale": {
+          "maximum": 64,
+          "minimum": 1,
+          "title": "Render Scale",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "native_width",
+        "native_height",
+        "pixel_size",
+        "render_scale"
+      ],
+      "title": "PixelGrid",
+      "type": "object"
+    },
+    "ProportionProfile": {
+      "additionalProperties": false,
+      "properties": {
+        "profile_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+          "title": "Profile Id",
+          "type": "string"
+        },
+        "scale_x": {
+          "exclusiveMinimum": 0.0,
+          "title": "Scale X",
+          "type": "number"
+        },
+        "scale_y": {
+          "exclusiveMinimum": 0.0,
+          "title": "Scale Y",
+          "type": "number"
+        },
+        "torso_elongation": {
+          "exclusiveMinimum": 0.0,
+          "title": "Torso Elongation",
+          "type": "number"
+        },
+        "limb_skew_x": {
+          "title": "Limb Skew X",
+          "type": "number"
+        }
+      },
+      "required": [
+        "profile_id",
+        "scale_x",
+        "scale_y",
+        "torso_elongation",
+        "limb_skew_x"
+      ],
+      "title": "ProportionProfile",
+      "type": "object"
+    },
+    "ProviderRecipeV1": {
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "const": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "recipe_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+          "title": "Recipe Id",
+          "type": "string"
+        },
+        "provider_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+          "title": "Provider Id",
+          "type": "string"
+        },
+        "capability_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+          "title": "Capability Id",
+          "type": "string"
+        },
+        "api_contract_version": {
+          "pattern": "^\\d+\\.\\d+\\.\\d+$",
+          "title": "Api Contract Version",
+          "type": "string"
+        },
+        "workflow_hash": {
+          "pattern": "^[a-f0-9]{64}$",
+          "title": "Workflow Hash",
+          "type": "string"
+        },
+        "required_custom_nodes": {
+          "items": {
+            "$ref": "#/$defs/CustomNodeRequirement"
+          },
+          "maxItems": 64,
+          "title": "Required Custom Nodes",
+          "type": "array"
+        },
+        "model_hash": {
+          "pattern": "^[a-f0-9]{64}$",
+          "title": "Model Hash",
+          "type": "string"
+        },
+        "lora": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdapterReference"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "input_mapping": {
+          "maxProperties": 256,
+          "minProperties": 1,
+          "patternProperties": {
+            "^[A-Za-z0-9][A-Za-z0-9_.-]*$": {
+              "type": "string"
+            }
+          },
+          "propertyNames": {
+            "maxLength": 128,
+            "minLength": 1
+          },
+          "title": "Input Mapping",
+          "type": "object"
+        },
+        "output_mapping": {
+          "maxProperties": 64,
+          "minProperties": 1,
+          "patternProperties": {
+            "^[A-Za-z0-9][A-Za-z0-9_.-]*$": {
+              "type": "string"
+            }
+          },
+          "propertyNames": {
+            "maxLength": 128,
+            "minLength": 1
+          },
+          "title": "Output Mapping",
+          "type": "object"
+        },
+        "hardware_profile": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+          "title": "Hardware Profile",
+          "type": "string"
+        },
+        "quality_tier": {
+          "enum": [
+            "minimal",
+            "low",
+            "medium",
+            "high",
+            "ultra"
+          ],
+          "title": "Quality Tier",
+          "type": "string"
+        },
+        "timeout_seconds": {
+          "maximum": 3600,
+          "minimum": 1,
+          "title": "Timeout Seconds",
+          "type": "integer"
+        },
+        "retry_count": {
+          "maximum": 10,
+          "minimum": 0,
+          "title": "Retry Count",
+          "type": "integer"
+        },
+        "cancellation_policy": {
+          "enum": [
+            "cancel",
+            "wait",
+            "fail"
+          ],
+          "title": "Cancellation Policy",
+          "type": "string"
+        },
+        "idempotency_policy": {
+          "enum": [
+            "none",
+            "caller",
+            "provider"
+          ],
+          "title": "Idempotency Policy",
+          "type": "string"
+        },
+        "seed_policy": {
+          "$ref": "#/$defs/SeedPolicy"
+        },
+        "dimensions": {
+          "$ref": "#/$defs/PixelGrid"
+        },
+        "channel_requirements": {
+          "items": {
+            "enum": [
+              "base_rgb",
+              "primary",
+              "secondary",
+              "tertiary",
+              "depth",
+              "normal",
+              "alpha"
+            ],
+            "type": "string"
+          },
+          "maxItems": 7,
+          "minItems": 1,
+          "title": "Channel Requirements",
+          "type": "array"
+        }
+      },
+      "required": [
+        "schema_version",
+        "recipe_id",
+        "provider_id",
+        "capability_id",
+        "api_contract_version",
+        "workflow_hash",
+        "model_hash",
+        "input_mapping",
+        "output_mapping",
+        "hardware_profile",
+        "quality_tier",
+        "timeout_seconds",
+        "retry_count",
+        "cancellation_policy",
+        "idempotency_policy",
+        "seed_policy",
+        "dimensions",
+        "channel_requirements"
+      ],
+      "title": "ProviderRecipeV1",
+      "type": "object"
+    },
+    "RigRecipeV1": {
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "const": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "rig_recipe_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+          "title": "Rig Recipe Id",
+          "type": "string"
+        },
+        "bones": {
+          "items": {
+            "$ref": "#/$defs/BoneDefinition"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "title": "Bones",
+          "type": "array"
+        },
+        "parts": {
+          "items": {
+            "$ref": "#/$defs/AssetSlotV1"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "title": "Parts",
+          "type": "array"
+        },
+        "proportion_profiles": {
+          "items": {
+            "$ref": "#/$defs/ProportionProfile"
+          },
+          "maxItems": 64,
+          "title": "Proportion Profiles",
+          "type": "array"
+        }
+      },
+      "required": [
+        "schema_version",
+        "rig_recipe_id",
+        "bones",
+        "parts"
+      ],
+      "title": "RigRecipeV1",
+      "type": "object"
+    },
+    "SeedPolicy": {
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "enum": [
+            "fixed",
+            "random",
+            "derived"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "fixed_seed": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fixed Seed"
+        }
+      },
+      "required": [
+        "mode"
+      ],
+      "title": "SeedPolicy",
+      "type": "object"
+    },
+    "StyleProfileV1": {
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "const": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "profile_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+          "title": "Profile Id",
+          "type": "string"
+        },
+        "base_model_capability": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+          "title": "Base Model Capability",
+          "type": "string"
+        },
+        "checkpoint_hash": {
+          "pattern": "^[a-f0-9]{64}$",
+          "title": "Checkpoint Hash",
+          "type": "string"
+        },
+        "lora": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdapterReference"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "prompt_trigger_tokens": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 64,
+          "title": "Prompt Trigger Tokens",
+          "type": "array"
+        },
+        "negative_prompt": {
+          "default": "",
+          "maxLength": 1000,
+          "title": "Negative Prompt",
+          "type": "string"
+        },
+        "native_pixel_grid": {
+          "$ref": "#/$defs/PixelGrid"
+        },
+        "palette_policy": {
+          "$ref": "#/$defs/PalettePolicy"
+        },
+        "alpha_policy": {
+          "$ref": "#/$defs/AlphaPolicy"
+        },
+        "antialiasing": {
+          "enum": [
+            "off",
+            "on",
+            "profile"
+          ],
+          "title": "Antialiasing",
+          "type": "string"
+        },
+        "candidate_count": {
+          "maximum": 16,
+          "minimum": 1,
+          "title": "Candidate Count",
+          "type": "integer"
+        },
+        "seed_policy": {
+          "$ref": "#/$defs/SeedPolicy"
+        },
+        "postprocess_pipeline": {
+          "items": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+            "type": "string"
+          },
+          "maxItems": 64,
+          "title": "Postprocess Pipeline",
+          "type": "array"
+        }
+      },
+      "required": [
+        "schema_version",
+        "profile_id",
+        "base_model_capability",
+        "checkpoint_hash",
+        "native_pixel_grid",
+        "palette_policy",
+        "alpha_policy",
+        "antialiasing",
+        "candidate_count",
+        "seed_policy"
+      ],
+      "title": "StyleProfileV1",
+      "type": "object"
+    },
+    "ValidationCheckV1": {
+      "additionalProperties": false,
+      "properties": {
+        "check_id": {
+          "enum": [
+            "candidate_configuration",
+            "required_channels",
+            "slot_geometry",
+            "color_masks",
+            "alpha_channel",
+            "depth_map",
+            "normal_map"
+          ],
+          "title": "Check Id",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "passed",
+            "failed",
+            "skipped"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "message": {
+          "maxLength": 500,
+          "minLength": 1,
+          "title": "Message",
+          "type": "string"
+        }
+      },
+      "required": [
+        "check_id",
+        "status",
+        "message"
+      ],
+      "title": "ValidationCheckV1",
+      "type": "object"
+    },
+    "VariantDefinition": {
+      "additionalProperties": false,
+      "properties": {
+        "variant_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+          "title": "Variant Id",
+          "type": "string"
+        },
+        "axes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "maxProperties": 64,
+          "minProperties": 1,
+          "propertyNames": {
+            "enum": [
+              "palette",
+              "primary_color",
+              "secondary_color",
+              "tertiary_color",
+              "accessory",
+              "equipment",
+              "body_profile",
+              "material_profile",
+              "channel_override"
+            ]
+          },
+          "title": "Axes",
+          "type": "object"
+        }
+      },
+      "required": [
+        "variant_id",
+        "axes"
+      ],
+      "title": "VariantDefinition",
+      "type": "object"
+    },
+    "VariantSetV1": {
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "const": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "variant_set_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+          "title": "Variant Set Id",
+          "type": "string"
+        },
+        "variants": {
+          "items": {
+            "$ref": "#/$defs/VariantDefinition"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "title": "Variants",
+          "type": "array"
+        }
+      },
+      "required": [
+        "schema_version",
+        "variant_set_id",
+        "variants"
+      ],
+      "title": "VariantSetV1",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "manifest": {
+      "$ref": "#/$defs/AssetPackManifest"
+    },
+    "style_profile": {
+      "$ref": "#/$defs/StyleProfileV1"
+    },
+    "rig_recipe": {
+      "$ref": "#/$defs/RigRecipeV1"
+    },
+    "variant_set": {
+      "$ref": "#/$defs/VariantSetV1"
+    },
+    "channel_profile": {
+      "$ref": "#/$defs/ChannelProfileV1"
+    },
+    "palette": {
+      "$ref": "#/$defs/PaletteV1"
+    },
+    "provider_recipes": {
+      "items": {
+        "$ref": "#/$defs/ProviderRecipeV1"
+      },
+      "maxItems": 64,
+      "minItems": 1,
+      "title": "Provider Recipes",
+      "type": "array"
+    },
+    "checksums": {
+      "$ref": "#/$defs/ChecksumsV1"
+    }
+  },
+  "required": [
+    "schema_version",
+    "manifest",
+    "style_profile",
+    "rig_recipe",
+    "variant_set",
+    "channel_profile",
+    "palette",
+    "provider_recipes",
+    "checksums"
+  ],
+  "title": "AssetPackV1",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

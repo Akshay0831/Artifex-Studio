@@ -78,6 +78,51 @@ html {
 
 .dock-panel-tab {
   min-width: 40px;
+  gap: var(--spacing-xs);
+  padding: 0 var(--spacing-sm);
+}
+
+.dock-panel-header {
+  gap: 0;
+  padding: 0;
+}
+
+.dock-panel-header:not(.dock-panel-header-collapsed) {
+  padding-inline: var(--spacing-sm);
+}
+
+.dock-panel-header:not(.dock-panel-header-collapsed) > .dock-panel-icon {
+  margin-inline-end: var(--spacing-xs);
+}
+
+.dock-panel-header-collapsed {
+  position: relative;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-xs) 0;
+}
+
+.dock-panel-header-collapsed .dock-panel-tab {
+  flex-direction: column;
+  min-height: 64px;
+  min-width: 0;
+  width: 100%;
+  gap: var(--spacing-xs);
+  padding: 0;
+}
+
+.dock-panel-header-collapsed .dock-panel-icon {
+  position: static;
+  width: 14px;
+  height: 14px;
+  transform: rotate(90deg);
+  transform-origin: center;
+  transition: transform 200ms ease;
+}
+
+.studio-section-header {
+  gap: var(--spacing-xs);
 }
 
 .adaptive-label-host {
@@ -90,12 +135,66 @@ html {
 }
 
 .dock-panel-header-collapsed .dock-panel-label {
-  display: none;
+  display: block;
+  flex: none;
+  width: auto;
+  max-width: 100%;
+  max-height: 144px;
+  overflow: hidden;
+  padding: 0;
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
+  white-space: nowrap;
+}
+
+.studio-dock-section-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+}
+
+.studio-section-content > * + * {
+  margin-block-start: var(--spacing-sm);
+}
+
+.studio-section-content {
+  padding-inline: var(--spacing-sm);
+}
+
+.studio-native-select {
+  color: rgb(var(--studio-text));
+  background-color: rgb(var(--studio-input-bg));
+  border-color: rgb(var(--studio-input-border));
+}
+
+.studio-native-select option {
+  color: rgb(var(--studio-text));
+  background-color: rgb(var(--studio-panel));
+}
+
+.studio-native-select:focus-visible {
+  outline: 2px solid rgb(var(--studio-accent));
+  outline-offset: 1px;
 }
 
 @container (max-width: 112px) {
   .adaptive-label-text {
     display: none;
+  }
+
+  .dock-panel-header:not(.dock-panel-header-collapsed) .dock-panel-icon {
+    display: none;
+  }
+
+  .dock-panel-header:not(.dock-panel-header-collapsed) .dock-panel-tab {
+    gap: 2px;
+    padding: 0 2px;
+  }
+
+  .dock-panel-header:not(.dock-panel-header-collapsed) .dock-panel-label {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 }
 

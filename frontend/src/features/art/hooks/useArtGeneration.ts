@@ -1,6 +1,6 @@
 import { useState, useCallback, useEffect } from 'react';
-import { useStudioStore } from '../core/useStudioStore';
-import type { ImagePaletteSettings } from '../types/api';
+import { useStudioStore } from '../../../core/useStudioStore';
+import type { ImagePaletteSettings } from '../../../types/api';
 
 export const useArtGeneration = () => {
   const { sendMessage, lastMessage, yPrompt } = useStudioStore();
@@ -8,10 +8,27 @@ export const useArtGeneration = () => {
   const [variations, setVariations] = useState<string[]>([]);
   const [numVariations, setNumVariations] = useState(4);
   const [model, setModel] = useState('sdxl');
+  const [providerId, setProviderId] = useState<string | null>(null);
   const [variationSettings, setVariationSettings] = useState<ImagePaletteSettings[]>([]);
+  const [generationRevision, setGenerationRevision] = useState(0);
 
   const [progress, setProgress] = useState(0);
   const [generationError, setGenerationError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!yPrompt) return;
+
+    const updateModel = () => {
+      const selectedModel = yPrompt.get('model');
+      setModel(selectedModel === 'flux' ? 'flux' : 'sdxl');
+      const selectedProvider = yPrompt.get('provider_id');
+      setProviderId(typeof selectedProvider === 'string' ? selectedProvider : null);
+    };
+
+    yPrompt.observe(updateModel);
+    updateModel();
+    return () => yPrompt.unobserve(updateModel);
+  }, [yPrompt]);
 
   const generate = useCallback((
     prompt: string,
@@ -93,6 +110,7 @@ export const useArtGeneration = () => {
       if (variations.filter(v => v !== '').length + 1 >= numVariations) {
         setIsGenerating(false);
         setProgress(100);
+        setGenerationRevision(revision => revision + 1);
       }
     } else if (lastMessage.type === 'error' && lastMessage.operation === 'generate_image') {
       setIsGenerating(false);
@@ -116,11 +134,12 @@ export const useArtGeneration = () => {
     generationError,
     variations,
     variationSettings,
+    generationRevision,
     generate,
     cancel,
     numVariations,
     setNumVariations,
     model,
-    setModel
+    providerId,
   };
 };

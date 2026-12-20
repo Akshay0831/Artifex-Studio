@@ -156,6 +156,104 @@ export interface StudioProject {
   updated_at: number
 }
 
+export interface PluginCapability {
+  capability_id: string;
+  contract_version: string;
+  backend_entrypoint_id?: string;
+  frontend_entrypoint_id?: string;
+}
+
+export interface PluginManifest {
+  schema_version: 1;
+  plugin_id: string;
+  name: string;
+  version: string;
+  author: string;
+  license: string;
+  compatible_contract_versions: string[];
+  capabilities: PluginCapability[];
+  permissions: string[];
+  config_schema: Record<string, unknown>;
+  dependencies: string[];
+  sandbox: 'none' | 'worker' | 'process';
+  process_boundary: 'same_process' | 'worker' | 'subprocess';
+  backend_entrypoint_id?: string;
+  frontend_entrypoint_id?: string;
+}
+
+export type AssetChannelRole =
+  | 'base_rgb'
+  | 'primary'
+  | 'secondary'
+  | 'tertiary'
+  | 'depth'
+  | 'normal'
+  | 'alpha'
+
+export interface CandidateValidationCheck {
+  check_id:
+    | 'candidate_configuration'
+    | 'required_channels'
+    | 'slot_geometry'
+    | 'color_masks'
+    | 'alpha_channel'
+    | 'depth_map'
+    | 'normal_map'
+  status: 'passed' | 'failed' | 'skipped'
+  message: string
+}
+
+export interface CandidateValidationReport {
+  schema_version: 1
+  candidate_checksum: string
+  result: 'passed' | 'failed'
+  checks: CandidateValidationCheck[]
+}
+
+export interface AssetCandidateRecord {
+  candidate_id: string
+  part_id: string
+  variant_id?: string | null
+  provider_recipe_id: string
+  checksum: string
+  status: 'pending' | 'approved' | 'rejected'
+  reason?: string | null
+  validation_report?: CandidateValidationReport | null
+  reviewed_at?: number | null
+}
+
+export interface CandidateValidationRequest {
+  schema_version: 1
+  candidate_id: string
+  part_id: string
+  variant_id?: string | null
+  provider_recipe_id: string
+  assets: Partial<Record<AssetChannelRole, string>> & { base_rgb: string }
+}
+
+export interface CandidateDecisionRequest {
+  action: 'approve' | 'reject'
+  reason?: string | null
+}
+
+export interface AssetReviewState {
+  schema_version: 1
+  review_id: string
+  candidates: AssetCandidateRecord[]
+}
+
+export interface AssetPipelineProjectState {
+  schema_version: 1
+  asset_pack?: Record<string, unknown> | null;
+  style_profile?: Record<string, unknown> | null;
+  rig_recipe?: Record<string, unknown> | null;
+  variant_set?: Record<string, unknown> | null;
+  channel_profile?: Record<string, unknown> | null;
+  palette?: Record<string, unknown> | null;
+  provider_recipes?: Array<Record<string, unknown>>;
+  review_state?: AssetReviewState | null;
+}
+
 export interface ProjectReference {
   id: string
   project_id: string

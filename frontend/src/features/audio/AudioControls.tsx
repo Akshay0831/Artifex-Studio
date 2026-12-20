@@ -2,23 +2,26 @@ import React, { useState } from 'react';
 import { toast } from 'react-hot-toast';
 import { Music, Globe, RefreshCw, Sparkles, Sliders, FolderOpen } from 'lucide-react';
 import { useStudioStore } from '../../core/useStudioStore';
-import { StudioSelect, StudioToggle } from '../../features/common/components/Controls';
-import { useAudioComposition } from '../../hooks/useAudioComposition';
+import { StudioSelect, StudioToggle } from '../../core/ui/Controls';
+import { useAudioComposition } from './hooks/useAudioComposition';
 import { useProjectConfig } from '../../core/useProjectConfig';
 
 import { SidebarSection } from '../../components/lookup/CollapsibleSidebar';
 import { DockSectionStack } from '../../components/layout/DockSectionStack';
-import AudioToolLookup from '../../components/lookup/AudioToolLookup';
-import { ProjectReferenceLibrary } from '../common/ProjectReferenceLibrary';
+import AudioToolLookup from './AudioToolLookup';
+import { ProjectReferenceLibrary } from '../../core/projects/ProjectReferenceLibrary';
+import { ThemedAlert } from '../../components/ui/themed/ThemedAlert';
 
 export const AudioControls: React.FC = () => {
-  const { yAudio, activateProject, flushPersistence } = useStudioStore();
+  const { featureMaps, activateProject, flushPersistence } = useStudioStore();
+  const yAudio = featureMaps.audio;
   const { isComposing, compositionError, compose } = useAudioComposition();
   const {
     autoSyncAudio,
     sceneMetadata,
     isAnalyzingScene,
     sceneAnalysisError,
+    sceneAnalysisRevision,
     updateConfig,
     analyzeScene,
   } = useProjectConfig();
@@ -54,7 +57,7 @@ export const AudioControls: React.FC = () => {
 
   return (
     <div className="h-full min-h-0 overflow-y-auto custom-scrollbar bg-studio-panel">
-      <DockSectionStack storageKey="studio-audio-sections:v1" className="space-y-2">
+      <DockSectionStack storageKey="studio-audio-sections:v1">
           <SidebarSection title="Project References" icon={FolderOpen}>
             <ProjectReferenceLibrary
               onProjectChange={activateProject}
@@ -90,7 +93,7 @@ export const AudioControls: React.FC = () => {
                   <select 
                     value={yAudio?.get('key') || 'C'}
                     onChange={(e) => yAudio?.set('key', e.target.value)}
-                    className="bg-black/40 border border-studio-border rounded px-2 py-1 text-xs focus:outline-none focus:border-studio-accent appearance-none"
+                    className="studio-native-select rounded px-2 py-1 text-xs"
                   >
                     {keys.map(k => <option key={k.id} value={k.id}>{k.name}</option>)}
                   </select>
@@ -100,7 +103,7 @@ export const AudioControls: React.FC = () => {
                   <select 
                     value={yAudio?.get('mood') || 'Neutral'}
                     onChange={(e) => yAudio?.set('mood', e.target.value)}
-                    className="bg-black/40 border border-studio-border rounded px-2 py-1 text-xs focus:outline-none focus:border-studio-accent appearance-none"
+                    className="studio-native-select rounded px-2 py-1 text-xs"
                   >
                     {moods.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
                   </select>
@@ -126,7 +129,11 @@ export const AudioControls: React.FC = () => {
           </SidebarSection>
 
           {/* Analysis Section */}
-          <SidebarSection title="Analysis" icon={Sparkles}>
+          <SidebarSection
+            title="Analysis"
+            icon={Sparkles}
+            attentionKey={sceneAnalysisRevision > 0 ? sceneAnalysisRevision : undefined}
+          >
             <div className="flex flex-col gap-3">
               <div className="flex items-center justify-between">
                 <label className="text-[10px] font-bold text-studio-text-dim uppercase tracking-wider">Sync State</label>
@@ -148,9 +155,7 @@ export const AudioControls: React.FC = () => {
                   <span>{isAnalyzingScene ? 'ANALYZING...' : 'EXTRACT SCENE CONTEXT'}</span>
                 </button>
                 {sceneAnalysisError && (
-                  <p role="alert" className="text-xs text-red-400">
-                    {sceneAnalysisError}
-                  </p>
+                  <ThemedAlert variant="destructive" className="p-2 text-xs">{sceneAnalysisError}</ThemedAlert>
                 )}
 
                 {sceneMetadata && sceneMetadata.mood && (
@@ -177,7 +182,7 @@ export const AudioControls: React.FC = () => {
               <select
                 value={targetWorktree}
                 onChange={event => setTargetWorktree(event.target.value as 'main' | 'experimental')}
-                className="bg-black/40 border border-studio-border rounded px-2 py-1 text-xs normal-case"
+                className="studio-native-select rounded px-2 py-1 text-xs normal-case"
               >
                 <option value="main">Main project</option>
                 <option value="experimental">Experimental review</option>
@@ -192,9 +197,7 @@ export const AudioControls: React.FC = () => {
               <span>{isComposing ? 'COMPOSING...' : 'RECOMPOSE ALL'}</span>
             </button>
             {compositionError && (
-              <p role="alert" className="mt-2 text-xs text-red-400">
-                {compositionError}
-              </p>
+              <ThemedAlert variant="destructive" className="p-2 text-xs">{compositionError}</ThemedAlert>
             )}
           </SidebarSection>
       </DockSectionStack>

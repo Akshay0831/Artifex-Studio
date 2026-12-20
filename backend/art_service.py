@@ -13,6 +13,14 @@ from utils.cache import generation_cache
 from utils.encoding import pil_to_base64
 from models.request_schemas import ImagePaletteSettings
 from services.palette_service import palette_service
+from services.exact_slot_service import exact_slot_service, ExactSlotError
+from services.generation_provider import (
+    ComfyImageProvider,
+    DiffusersImageProvider,
+    GenerationProviderRequest,
+    GenerationProviderResult,
+    generation_provider_registry,
+)
 
 # Use our real AI implementations instead of mocks
 from ai_models.model_manager import ModelManager
@@ -46,6 +54,64 @@ class ArtService(BaseStudioService):
         # Register batch handlers
         batch_processor.register_handler("generate_image", self._handle_batch_generate)
 
+        generation_provider_registry.register(
+            DiffusersImageProvider(
+                generate_callback=self._generate_diffusers_provider,
+                batch_callback=self._generate_diffusers_provider_batch,
+            )
+        )
+        generation_provider_registry.register(ComfyImageProvider())
+
+    async def _generate_diffusers_provider(
+        self, request: GenerationProviderRequest
+    ) -> GenerationProviderResult:
+        model_name = request.config.get("model", "sdxl").upper()
+        model_type = getattr(ModelType, model_name, ModelType.SDXL)
+        result = await self._generate_local(
+            request.prompt,
+            request.seed,
+            request.config,
+            model_type,
+            request.stream_callback,
+        )
+        return GenerationProviderResult(
+            status="completed",
+            provider_id="diffusers",
+            backend=result.get("backend", "local_gpu"),
+            image_base64=result.get("image_base64"),
+            seed=request.seed,
+            metadata=result,
+        )
+
+    async def _generate_diffusers_provider_batch(
+        self, requests: List[GenerationProviderRequest]
+    ) -> List[GenerationProviderResult]:
+        if not requests:
+            return []
+        prompt = requests[0].prompt
+        seeds = [request.seed for request in requests]
+        gen_config = requests[0].config
+        model_name = gen_config.get("model", "sdxl").upper()
+        model_type = getattr(ModelType, model_name, ModelType.SDXL)
+        results = await self._generate_batch_local(
+            prompt,
+            seeds,
+            gen_config,
+            model_type,
+            requests[0].stream_callback,
+        )
+        return [
+            GenerationProviderResult(
+                status="completed",
+                provider_id="diffusers",
+                backend=result.get("backend", "local_gpu"),
+                image_base64=result.get("image_base64"),
+                seed=request.seed,
+                metadata=result,
+            )
+            for request, result in zip(requests, results)
+        ]
+
     async def _handle_batch_generate(self, tasks: List[Any]) -> List[Any]:
         """Internal handler for BatchProcessor."""
         if not tasks:
@@ -67,6 +133,17 @@ class ArtService(BaseStudioService):
         model_type = getattr(ModelType, model_name, ModelType.SDXL)
         
         return await self._generate_batch_local(prompt, seeds, gen_config, model_type, unified_stream_callback)
+
+    @staticmethod
+    def _resolve_inference_steps(gen_config: Dict[str, Any], model_type: ModelType):
+        inference_steps = gen_config.get("steps", 30)
+        if model_type == ModelType.FLUX and gen_config.get("ultra_detail"):
+            logger.info("Flux Extension | Ultra Detail enabled")
+            return int(inference_steps * 1.5)
+        if model_type == ModelType.SDXL and gen_config.get("fast_mode"):
+            logger.info("SDXL Extension | Fast Mode enabled")
+            return max(10, int(inference_steps * 0.5))
+        return inference_steps
 
     @trace_performance("generate_image")
     async def generate(
@@ -90,6 +167,53 @@ class ArtService(BaseStudioService):
             return cached_result
 
         logger.info(f"Generating image | Prompt: {prompt[:50]}... | Seed: {seed}")
+
+        exact_slot = gen_config.get("exact_slot")
+        render_scale = gen_config.get("render_scale", 1)
+
+        provider_id = gen_config.get("provider_id")
+        if provider_id in {"diffusers", "comfy"}:
+            try:
+                provider_result = await generation_provider_registry.generate(
+                    provider_id,
+                    GenerationProviderRequest(
+                        operation="generate_image",
+                        prompt=prompt,
+                        seed=seed,
+                        config=gen_config,
+                        stream_callback=stream_callback,
+                    ),
+                )
+            except Exception as error:
+                logger.error("Generation provider failed: %s", error)
+                return {"error": str(error)}
+            if provider_result.error_code:
+                return {
+                    "error": provider_result.error_message
+                    or provider_result.error_code
+                }
+            result = {
+                "image_base64": provider_result.image_base64,
+                "seed": seed,
+                "backend": provider_result.backend,
+                "provider": provider_result.provider_id,
+                "job_id": provider_result.job_id,
+                "metadata": provider_result.metadata,
+            }
+            try:
+                result = self._apply_exact_slot(
+                    result,
+                    exact_slot,
+                    render_scale,
+                )
+            except ExactSlotError as error:
+                return {"error": error.message, "error_code": error.code}
+            result = self._apply_palette(result, palette_settings)
+            if result and "error" not in result:
+                generation_cache.set(prompt, seed, gen_config, result)
+            return result
+        if provider_id is not None:
+            return {"error": f"Unsupported generation provider: {provider_id}"}
         
         # API key selection and routing
         from config.api_key_manager import api_key_manager
@@ -101,13 +225,31 @@ class ArtService(BaseStudioService):
         routing = await self.route_and_execute("generate_image", {"prompt": prompt, "seed": seed})
         
         if routing["backend"] == "local_gpu":
-            model_name = gen_config.get("model", "sdxl").upper()
-            model_type = getattr(ModelType, model_name, ModelType.SDXL)
-            
-            # Using the unified run_with_progress
-            # Note: _generate_local handles its own internal progress via callback_on_step_end
-            # but we can wrap it if we want simulated progress for non-callback pipelines
-            result = await self._generate_local(prompt, seed, gen_config, model_type, stream_callback)
+            provider_result = await generation_provider_registry.generate(
+                "diffusers",
+                GenerationProviderRequest(
+                    operation="generate_image",
+                    prompt=prompt,
+                    seed=seed,
+                    config=gen_config,
+                    stream_callback=stream_callback,
+                ),
+            )
+            result = {
+                "image_base64": provider_result.image_base64,
+                "seed": seed,
+                "backend": provider_result.backend,
+                "provider": provider_result.provider_id,
+                "metadata": provider_result.metadata,
+            }
+            try:
+                result = self._apply_exact_slot(
+                    result,
+                    exact_slot,
+                    render_scale,
+                )
+            except ExactSlotError as error:
+                return {"error": error.message, "error_code": error.code}
             
             result = self._apply_palette(result, palette_settings)
             if result and "error" not in result:
@@ -124,6 +266,14 @@ class ArtService(BaseStudioService):
                 "model": gen_config.get("model", current_profile.default_model)
             }
             result = await self._generate_api(api_config, stream_callback)
+            try:
+                result = self._apply_exact_slot(
+                    result,
+                    exact_slot,
+                    render_scale,
+                )
+            except ExactSlotError as error:
+                return {"error": error.message, "error_code": error.code}
             result = self._apply_palette(result, palette_settings)
             if result and "error" not in result:
                 generation_cache.set(prompt, seed, gen_config, result)
@@ -148,6 +298,49 @@ class ArtService(BaseStudioService):
             **result,
             "image_base64": processed_image,
             "palette": palette_metadata,
+        }
+
+    @staticmethod
+    def _apply_exact_slot(
+        result: Dict[str, Any],
+        exact_slot: Optional[Dict[str, Any]],
+        render_scale: int = 1,
+    ) -> Dict[str, Any]:
+        if exact_slot is None:
+            return result
+        if not isinstance(exact_slot, dict):
+            raise ExactSlotError(
+                "invalid_exact_slot",
+                "Exact-slot settings must be an object",
+            )
+        image_base64 = result.get("image_base64")
+        if not isinstance(image_base64, str) or not image_base64:
+            raise ExactSlotError(
+                "invalid_image",
+                "Exact-slot candidate image is missing",
+            )
+        slot_result = exact_slot_service.process(
+            image_base64,
+            exact_slot,
+            render_scale,
+        )
+        metadata = result.get("metadata")
+        if not isinstance(metadata, dict):
+            metadata = {}
+        metadata = {
+            **metadata,
+            "exact_slot": {
+                "width": slot_result.width,
+                "height": slot_result.height,
+                "opaque_bounds": slot_result.opaque_bounds,
+                "resized": slot_result.resized,
+            },
+        }
+        return {
+            **result,
+            "image_base64": slot_result.image_base64,
+            "seed": result.get("seed"),
+            "metadata": metadata,
         }
 
     @trace_performance("inpaint_image")
@@ -183,6 +376,8 @@ class ArtService(BaseStudioService):
         stream_callback: Optional[Callable] = None
     ) -> List[Dict[str, Any]]:
         """Generates a batch of images for the same prompt with different seeds."""
+        exact_slot = gen_config.get("exact_slot")
+        render_scale = gen_config.get("render_scale", 1)
         palette_settings = ImagePaletteSettings.model_validate(
             gen_config.get("palette", {})
         )
@@ -215,7 +410,29 @@ class ArtService(BaseStudioService):
         routing = await dispatcher.route_inference("generate_image", {"prompt": prompt, "seeds": seeds_to_generate})
         
         if routing["backend"] == "local_gpu":
-            batch_results = await self._generate_batch_local(prompt, seeds_to_generate, gen_config, model_type, stream_callback)
+            provider_results = await generation_provider_registry.generate_batch(
+                "diffusers",
+                [
+                    GenerationProviderRequest(
+                        operation="generate_image",
+                        prompt=prompt,
+                        seed=seed,
+                        config=gen_config,
+                        stream_callback=stream_callback,
+                    )
+                    for seed in seeds_to_generate
+                ],
+            )
+            batch_results = [
+                {
+                    "image_base64": result.image_base64,
+                    "seed": result.seed,
+                    "backend": result.backend,
+                    "provider": result.provider_id,
+                    "metadata": result.metadata,
+                }
+                for result in provider_results
+            ]
         else:
             batch_results = []
             for seed in seeds_to_generate:
@@ -225,6 +442,18 @@ class ArtService(BaseStudioService):
             raise RuntimeError("Image batch returned an unexpected number of results")
 
         for index, seed, result in zip(generation_indices, seeds_to_generate, batch_results):
+            try:
+                result = self._apply_exact_slot(
+                    result,
+                    exact_slot,
+                    render_scale,
+                )
+            except ExactSlotError as error:
+                result = {
+                    "error": error.message,
+                    "error_code": error.code,
+                    "seed": seed,
+                }
             result = self._apply_palette(result, palette_settings)
             generation_cache.set(prompt, seed, gen_config, result)
             results[index] = result
@@ -250,18 +479,8 @@ class ArtService(BaseStudioService):
             ),
         )
         
-        inference_steps = gen_config.get("steps", 30)
+        inference_steps = self._resolve_inference_steps(gen_config, model_type)
         num_images = len(seeds)
-        
-        # Apply model-specific tools
-        if model_type == ModelType.FLUX:
-            if gen_config.get("ultra_detail"):
-                logger.info("Flux Extension | Ultra Detail enabled")
-                inference_steps = int(inference_steps * 1.5)
-        elif model_type == ModelType.SDXL:
-            if gen_config.get("fast_mode"):
-                logger.info("SDXL Extension | Fast Mode enabled")
-                inference_steps = max(10, int(inference_steps * 0.5))
 
         def callback_on_step_end(pipe, i, t, callback_kwargs):
             if stream_callback:
@@ -318,7 +537,7 @@ class ArtService(BaseStudioService):
         )
         
         generator = torch.Generator(device=self.device).manual_seed(seed)
-        inference_steps = gen_config.get("steps", 30)
+        inference_steps = self._resolve_inference_steps(gen_config, model_type)
 
         def callback_on_step_end(pipe, i, t, callback_kwargs):
             if stream_callback:

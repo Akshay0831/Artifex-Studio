@@ -2,6 +2,7 @@ import React from 'react'
 import { useApiKey } from '../../components/ApiKeyManager/ApiKeyContextValue'
 import { Key, Plus, Settings } from 'lucide-react'
 import { TruncatedText } from '../../components/common/TruncatedText'
+import { Alert } from '../../components/ui/themed'
 
 interface ApiKeySidebarProps {
   onSelectProfile?: (profileId: string) => void
@@ -27,9 +28,8 @@ export const ApiKeySidebar: React.FC<ApiKeySidebarProps> = ({ onSelectProfile, o
 
   if (state.error) {
     return (
-      <div className="text-center py-8">
-        <div className="text-red-500 text-[10px] mb-2">Error loading profiles</div>
-        <p className="mb-3 break-words text-[10px] text-studio-text-dim" role="alert">{state.error}</p>
+      <div className="flex flex-col items-center gap-3 py-8">
+      <Alert variant="destructive" className="break-words p-2 text-xs">{state.error}</Alert>
         <button 
           onClick={() => { void refreshProfiles() }}
           className="text-[9px] text-studio-accent hover:text-white"

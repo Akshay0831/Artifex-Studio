@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react'
 import { ApiProfile } from '../../types/api'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/themed'
+import { Alert, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/themed'
 import { Button } from '@/components/ui/themed'
 import { Input } from '@/components/ui/themed'
 import { Select } from '@/components/ui/themed'
@@ -322,7 +322,7 @@ export const ApiProfileEditor: React.FC<ApiProfileEditorProps> = ({ profile, onS
                 {isDiscovering ? 'Connecting…' : 'Connect & discover models'}
               </Button>
               {discoveryMessage && <p role="status" className="text-sm text-studio-success">{discoveryMessage}</p>}
-              {discoveryError && <p role="alert" className="text-sm text-studio-error">{discoveryError}</p>}
+              {discoveryError && <Alert variant="destructive">{discoveryError}</Alert>}
               <div className="space-y-2">
                 <Label htmlFor="temperature">Text generation temperature</Label>
                 <Input

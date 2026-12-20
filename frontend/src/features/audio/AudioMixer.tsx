@@ -14,7 +14,7 @@ import {
 import { toast } from 'react-hot-toast';
 
 import { useStudioStore } from '../../core/useStudioStore';
-import { useAudioEngine } from '../../hooks/useAudioEngine';
+import { useAudioEngine } from './hooks/useAudioEngine';
 
 import {
   AudioTrackLayer,
@@ -35,7 +35,8 @@ import WaveformDisplay from './WaveformDisplay';
 import AiSongRecreator from './AiSongRecreator';
 
 const AudioMixer: React.FC = () => {
-  const { yAudio } = useStudioStore();
+  const { featureMaps } = useStudioStore();
+  const yAudio = featureMaps.audio;
 
   // Song Parameters
   const [bpm, setBpm] = useState<number>(120);

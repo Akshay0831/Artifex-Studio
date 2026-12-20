@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useContext } from 'react';
+import React, { useState, useCallback, useContext, useEffect, useId, useRef } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, GripVertical } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { MaterialButton } from '../common/MaterialButton';
@@ -114,6 +114,7 @@ interface SidebarSectionProps {
   children: React.ReactNode;
   collapsed?: boolean;
   onToggle?: () => void;
+  attentionKey?: string | number;
 }
 
 export const SidebarSection: React.FC<SidebarSectionProps> = ({
@@ -122,11 +123,16 @@ export const SidebarSection: React.FC<SidebarSectionProps> = ({
   icon: Icon,
   children,
   collapsed,
-  onToggle
+  onToggle,
+  attentionKey,
 }) => {
   const sectionId = id || title;
+  const contentId = useId();
+  const sectionRef = useRef<HTMLElement>(null);
+  const lastAttentionKey = useRef<string | number | undefined>(undefined);
   const dockSections = useContext(DockSectionContext);
   const [localCollapsed, setLocalCollapsed] = useState(collapsed ?? false);
+  const [isAttentionActive, setIsAttentionActive] = useState(false);
   const isCollapsed = dockSections?.collapsed(sectionId) ?? localCollapsed;
   const toggle = () => {
     if (dockSections) dockSections.toggleCollapsed(sectionId);
@@ -134,26 +140,76 @@ export const SidebarSection: React.FC<SidebarSectionProps> = ({
     onToggle?.();
   };
 
+  useEffect(() => {
+    if (attentionKey === undefined || Object.is(lastAttentionKey.current, attentionKey)) return;
+    lastAttentionKey.current = attentionKey;
+
+    if (isCollapsed) {
+      if (dockSections) dockSections.toggleCollapsed(sectionId);
+      else setLocalCollapsed(false);
+    }
+
+    setIsAttentionActive(true);
+    const animations = document.documentElement.dataset.animations;
+    window.requestAnimationFrame(() => {
+      sectionRef.current?.scrollIntoView({
+        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ||
+          animations === 'none' || animations === 'minimal'
+          ? 'auto'
+          : 'smooth',
+        block: 'nearest',
+      });
+    });
+  }, [attentionKey, dockSections, isCollapsed, sectionId]);
+
+  useEffect(() => {
+    if (!isAttentionActive) return;
+    const timeout = window.setTimeout(() => setIsAttentionActive(false), 1800);
+    return () => window.clearTimeout(timeout);
+  }, [isAttentionActive]);
+
   return (
     <section
-      className="min-w-0 border-b border-studio-border/30"
+      ref={sectionRef}
+      className={`min-w-0 border-b border-studio-border/30 transition-colors duration-300 ${
+        isAttentionActive ? 'bg-studio-accent/5 ring-1 ring-studio-accent/40' : ''
+      }`}
       onDragOver={event => {
         if (dockSections) event.preventDefault();
       }}
       onDrop={event => dockSections?.dropOn(sectionId, event)}
     >
       <div
-        className="flex min-w-0 items-center gap-1 px-2 py-2"
+        className="studio-section-header flex min-w-0 items-center"
         draggable={dockSections?.canMove(sectionId) ?? false}
         onDragStart={event => dockSections?.startDragging(sectionId, event)}
-        title={`${title} — drag to reorder`}
       >
-        {dockSections?.canMove(sectionId) && <GripVertical size={12} className="shrink-0 cursor-grab text-studio-text-dim" aria-hidden="true" />}
-        {Icon && <Icon size={14} className="shrink-0 text-studio-accent" aria-hidden="true" />}
-        <TruncatedText
-          text={title}
-          className="flex-1 text-xs font-bold uppercase tracking-wider text-studio-text-dim"
-        />
+        <button
+          type="button"
+          onClick={toggle}
+          aria-expanded={!isCollapsed}
+          aria-controls={!isCollapsed ? contentId : undefined}
+          aria-label={`${isCollapsed ? 'Expand' : 'Collapse'} ${title}`}
+          title={`Click to ${isCollapsed ? 'expand' : 'collapse'} ${title}`}
+          className="flex min-w-0 flex-1 items-center rounded-sm text-left text-studio-text-dim transition-colors hover:bg-studio-hover hover:text-studio-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-studio-accent"
+          style={{ gap: 'var(--spacing-xs)', padding: 'var(--spacing-xs) var(--spacing-sm)' }}
+        >
+          {Icon && <Icon size={14} className="shrink-0 text-studio-accent" aria-hidden="true" />}
+          <TruncatedText
+            text={title}
+            className="flex-1 text-xs font-bold uppercase tracking-wider"
+          />
+          {isCollapsed ? <ChevronRight size={14} className="shrink-0" aria-hidden="true" /> : <ChevronDown size={14} className="shrink-0" aria-hidden="true" />}
+        </button>
+        {dockSections?.canMove(sectionId) && (
+          <span title="Drag to reorder section">
+            <GripVertical
+              size={12}
+              className="shrink-0 cursor-grab text-studio-text-dim"
+              aria-hidden="true"
+            />
+          </span>
+        )}
         {dockSections?.canMove(sectionId) && (
           <>
             <button
@@ -176,19 +232,9 @@ export const SidebarSection: React.FC<SidebarSectionProps> = ({
             </button>
           </>
         )}
-        <button
-          type="button"
-          onClick={toggle}
-          className="rounded p-1 text-studio-text-dim hover:bg-studio-hover hover:text-studio-text"
-          aria-expanded={!isCollapsed}
-          aria-label={`${isCollapsed ? 'Expand' : 'Collapse'} ${title}`}
-          title={`${isCollapsed ? 'Expand' : 'Collapse'} ${title}`}
-        >
-          {isCollapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
-        </button>
       </div>
       {!isCollapsed && (
-        <div className="space-y-2 px-3 pb-3">
+        <div id={contentId} className="studio-section-content">
           {children}
         </div>
       )}

@@ -9,6 +9,11 @@ from fastapi.testclient import TestClient
 from app import app
 from routes.art import art_service
 from config.api_key_manager import api_key_manager
+from ai_models.model_types import ModelType
+from services.generation_provider import (
+    GenerationProviderResult,
+    generation_provider_registry,
+)
 
 
 client = TestClient(app)
@@ -125,3 +130,79 @@ def test_art_service_applies_palette_to_generated_result(monkeypatch):
     )
 
     assert result["palette"]["opaque_color_count"] <= 2
+
+
+def test_single_diffusers_generation_applies_model_specific_steps(monkeypatch):
+    received_steps = []
+
+    class FakePipeline:
+        def __call__(self, **kwargs):
+            received_steps.append(kwargs["num_inference_steps"])
+            return SimpleNamespace(images=[Image.new("RGB", (1, 1))])
+
+    monkeypatch.setattr(
+        art_service.model_manager,
+        "GetPipeline",
+        lambda *_args, **_kwargs: FakePipeline(),
+    )
+    monkeypatch.setattr(art_service, "device", "cpu")
+
+    for model_type, options in (
+        (ModelType.SDXL, {"fast_mode": True}),
+        (ModelType.FLUX, {"ultra_detail": True}),
+        (ModelType.SDXL, {"ultra_detail": True}),
+    ):
+        result = asyncio.run(
+            art_service._generate_local(
+                "model option test",
+                7,
+                {"steps": 30, **options},
+                model_type,
+            )
+        )
+        assert result["image_base64"]
+
+    assert received_steps == [15, 45, 30]
+
+
+def test_art_service_routes_explicit_comfy_provider(monkeypatch):
+    received = {}
+
+    async def fake_generate(provider_id, request):
+        received["provider_id"] = provider_id
+        received["request"] = request
+        return GenerationProviderResult(
+            status="completed",
+            provider_id="comfy",
+            backend="comfy",
+            image_base64="encoded",
+            seed=request.seed,
+            job_id="job-1",
+        )
+
+    monkeypatch.setattr(
+        generation_provider_registry,
+        "generate",
+        fake_generate,
+    )
+
+    result = asyncio.run(
+        art_service.generate(
+            prompt="provider routing",
+            seed=11,
+            gen_config={
+                "provider_id": "comfy",
+                "workflow_graph": {
+                    "1": {"inputs": {}, "class_type": "CLIPTextEncode"},
+                    "9": {"inputs": {}, "class_type": "SaveImage"},
+                },
+                "input_mapping": {"prompt": "1.text"},
+                "output_node_id": "9",
+            },
+        )
+    )
+
+    assert received["provider_id"] == "comfy"
+    assert received["request"].prompt == "provider routing"
+    assert result["provider"] == "comfy"
+    assert result["job_id"] == "job-1"

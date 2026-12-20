@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Canvas, PencilBrush, FabricImage, Point, Rect } from 'fabric';
+import { Canvas, PencilBrush, FabricImage, Rect } from 'fabric';
 import {
   Download,
   Undo2,
@@ -17,16 +17,19 @@ import {
 import { toast } from 'react-hot-toast';
 import { useStudioStore } from '../../core/useStudioStore';
 import { useWorktree } from '../../core/useWorktree';
-import { useImageEditor } from '../../hooks/useImageEditor';
+import { useImageEditor } from './hooks/useImageEditor';
 import { DockWorkspace } from '../../components/layout/DockWorkspace';
 import LayerManager from './LayerManager';
 import EditingTools from './EditingTools';
 import { ToolType, ToolSettings } from './types';
 
+const CANVAS_SIZE = 512;
+
 const ImageEditor: React.FC = () => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
-  const { yImage, yExperimental } = useStudioStore();
+  const { featureMaps, yExperimental } = useStudioStore();
+  const yImage = featureMaps.image;
   const { isReviewMode, activeProposalId, proposals } = useWorktree();
 
   const {
@@ -47,6 +50,7 @@ const ImageEditor: React.FC = () => {
   const [isMaskMode, setIsMaskMode] = useState<boolean>(false);
   const activeToolRef = useRef(activeTool);
   const isSpacePanningRef = useRef(isSpacePanning);
+  const fitScaleRef = useRef(1);
   useEffect(() => { activeToolRef.current = activeTool; }, [activeTool]);
   useEffect(() => { isSpacePanningRef.current = isSpacePanning; }, [isSpacePanning]);
   const [isFocusMode, setIsFocusMode] = useState<boolean>(false);
@@ -83,8 +87,8 @@ const ImageEditor: React.FC = () => {
     if (!canvasRef.current) return;
 
     const c = new Canvas(canvasRef.current, {
-      width: 512,
-      height: 512,
+      width: CANVAS_SIZE,
+      height: CANVAS_SIZE,
       backgroundColor: '#0a0a0a',
       preserveObjectStacking: true,
       selection: true,
@@ -105,13 +109,10 @@ const ImageEditor: React.FC = () => {
       pushSnapshot();
     };
 
-    const handleSelection = (e: any) => {
-      const activeObject = e.target;
-      if (activeObject) {
-        const objects = c.getObjects();
-        const layerIndex = objects.indexOf(activeObject);
-        setSelectedLayer(layerIndex !== -1 ? layerIndex : null);
-      }
+    const handleSelection = () => {
+      const activeObject = c.getActiveObject();
+      const layerIndex = activeObject ? c.getObjects().indexOf(activeObject) : -1;
+      setSelectedLayer(layerIndex !== -1 ? layerIndex : null);
     };
 
     c.on('object:modified', handleMutation);
@@ -126,8 +127,8 @@ const ImageEditor: React.FC = () => {
       const delta = opt.e.deltaY;
       let zoom = c.getZoom() * (0.999 ** delta);
       zoom = Math.min(Math.max(0.1, zoom), 10);
-      c.zoomToPoint(new Point(opt.e.offsetX, opt.e.offsetY), zoom);
-      setZoomLevel(Math.round(zoom * 100));
+      c.zoomToPoint(c.getViewportPoint(opt.e), zoom);
+      setZoomLevel(Math.round(zoom * fitScaleRef.current * 100));
       opt.e.preventDefault();
       opt.e.stopPropagation();
     });
@@ -149,8 +150,9 @@ const ImageEditor: React.FC = () => {
       if (evt.button === 1 || evt.altKey || isSpacePanningRef.current) {
         isDragging = true;
         c.selection = false;
-        lastPosX = evt.clientX;
-        lastPosY = evt.clientY;
+        const pointer = c.getViewportPoint(evt);
+        lastPosX = pointer.x;
+        lastPosY = pointer.y;
         return;
       }
 
@@ -184,15 +186,15 @@ const ImageEditor: React.FC = () => {
 
     c.on('mouse:move', (opt: any) => {
       if (isDragging) {
-        const evt = opt.e;
+        const pointer = c.getViewportPoint(opt.e);
         const vpt = c.viewportTransform;
         if (vpt) {
-          vpt[4] += evt.clientX - lastPosX;
-          vpt[5] += evt.clientY - lastPosY;
+          vpt[4] += pointer.x - lastPosX;
+          vpt[5] += pointer.y - lastPosY;
           c.requestRenderAll();
         }
-        lastPosX = evt.clientX;
-        lastPosY = evt.clientY;
+        lastPosX = pointer.x;
+        lastPosY = pointer.y;
         return;
       }
 
@@ -232,6 +234,32 @@ const ImageEditor: React.FC = () => {
       c.dispose();
     };
   }, [syncCanvasToYjs, pushSnapshot, fabricRef]);
+
+  useEffect(() => {
+    if (!canvas || !containerRef.current) return;
+
+    const container = containerRef.current;
+    const resizeCanvasToFit = () => {
+      const { width, height } = container.getBoundingClientRect();
+      const displaySize = Math.min(width, height);
+      if (displaySize <= 0) return;
+
+      const fitScale = displaySize / CANVAS_SIZE;
+      if (Math.abs(fitScaleRef.current - fitScale) < 0.001) return;
+
+      fitScaleRef.current = fitScale;
+      canvas.setDimensions(
+        { width: `${displaySize}px`, height: `${displaySize}px` },
+        { cssOnly: true },
+      );
+      setZoomLevel(Math.round(canvas.getZoom() * fitScale * 100));
+    };
+
+    const resizeObserver = new ResizeObserver(resizeCanvasToFit);
+    resizeObserver.observe(container);
+    resizeCanvasToFit();
+    return () => resizeObserver.disconnect();
+  }, [canvas]);
 
   // Spacebar panning listener
   useEffect(() => {
@@ -308,7 +336,7 @@ const ImageEditor: React.FC = () => {
         c.defaultCursor = 'crosshair';
         break;
     }
-  }, [activeTool, toolSettings, isMaskMode, fabricRef]);
+  }, [activeTool, toolSettings, isMaskMode, canvas, fabricRef]);
 
   // Synchronize base image and Yjs
   useEffect(() => {
@@ -360,7 +388,7 @@ const ImageEditor: React.FC = () => {
     let nextZoom = c.getZoom() * 1.25;
     nextZoom = Math.min(nextZoom, 10);
     c.setZoom(nextZoom);
-    setZoomLevel(Math.round(nextZoom * 100));
+    setZoomLevel(Math.round(nextZoom * fitScaleRef.current * 100));
     c.renderAll();
   };
 
@@ -370,7 +398,7 @@ const ImageEditor: React.FC = () => {
     let nextZoom = c.getZoom() / 1.25;
     nextZoom = Math.max(nextZoom, 0.1);
     c.setZoom(nextZoom);
-    setZoomLevel(Math.round(nextZoom * 100));
+    setZoomLevel(Math.round(nextZoom * fitScaleRef.current * 100));
     c.renderAll();
   };
 
@@ -379,7 +407,7 @@ const ImageEditor: React.FC = () => {
     if (!c) return;
     c.setZoom(1);
     c.setViewportTransform([1, 0, 0, 1, 0, 0]);
-    setZoomLevel(100);
+    setZoomLevel(Math.round(fitScaleRef.current * 100));
     c.renderAll();
   };
 
@@ -396,7 +424,7 @@ const ImageEditor: React.FC = () => {
   };
 
   return (
-    <div className={`h-full w-full min-h-0 min-w-0 overflow-hidden bg-studio-background ${isFocusMode ? 'fixed inset-0 z-50' : ''}`}>
+    <div className={`flex h-full w-full min-h-0 min-w-0 flex-col overflow-hidden bg-studio-background ${isFocusMode ? 'fixed inset-0 z-50' : ''}`}>
       <DockWorkspace
         storageKey="studio-art-editor-panels:v1"
         minCenterWidth={512}
@@ -519,13 +547,13 @@ const ImageEditor: React.FC = () => {
 
                 <div
                   ref={containerRef}
-                  className="relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden bg-[#0c0c14] p-4"
+                  className="relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden bg-[#0c0c14]"
                 >
                   <div className="relative flex max-h-full max-w-full items-center justify-center shadow-2xl">
                     <canvas
                       ref={canvasRef}
-                      width={512}
-                      height={512}
+                      width={CANVAS_SIZE}
+                      height={CANVAS_SIZE}
                       className="rounded-lg border border-studio-border bg-black shadow-inner"
                     />
                     <div className="pointer-events-none absolute left-3 top-3 rounded border border-white/10 bg-black/70 px-2.5 py-1 text-[11px] font-medium text-studio-text shadow-md backdrop-blur-sm">

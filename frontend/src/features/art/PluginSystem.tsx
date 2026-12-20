@@ -84,22 +84,10 @@ const PluginSystem: React.FC<PluginSystemProps> = ({ children }) => {
 
   // Load plugin from URL
   const loadPluginFromUrl = useCallback(async (url: string) => {
-    try {
-      const response = await fetch(url);
-      const pluginData: Plugin = await response.json();
-      
-      // Validate plugin structure
-      if (!pluginData.id || !pluginData.name || !pluginData.tools) {
-        throw new Error('Invalid plugin structure');
-      }
-      
-      registerPlugin(pluginData);
-      return pluginData;
-    } catch (error) {
-      console.error('Failed to load plugin:', error);
-      throw error;
-    }
-  }, [registerPlugin]);
+    throw new Error(
+      `URL plugin loading is disabled; install a trusted plugin manifest instead (${url})`,
+    );
+  }, []);
 
   // Unload plugin
   const unloadPlugin = useCallback((pluginId: string) => {

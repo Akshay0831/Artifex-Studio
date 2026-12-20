@@ -3,6 +3,7 @@ import { Bot, Play, RefreshCw } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import { toolsApi } from '../../services/api';
 import { useWorktree } from '../../core/useWorktree';
+import { ThemedAlert } from '../../components/ui/themed/ThemedAlert';
 
 interface ToolDef {
   name: string;
@@ -23,10 +24,6 @@ export const AiToolAssistant: React.FC = () => {
     prompt: 'A futuristic cybernetic artisan studio in isometric view, highly detailed',
     seed: 42,
     steps: 25,
-    bpm: 120,
-    key: 'C',
-    scale: 'Minor',
-    mood: 'Cyberpunk'
   });
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [manifestError, setManifestError] = useState<string | null>(null);
@@ -40,10 +37,11 @@ export const AiToolAssistant: React.FC = () => {
       if (!Array.isArray(resp?.tools)) {
         throw new Error('The server returned an invalid tools manifest.');
       }
-      setTools(resp.tools);
-      setSelectedTool(current => resp.tools.some((tool: ToolDef) => tool.name === current)
+      const artTools = resp.tools.filter((tool: ToolDef) => tool.name.startsWith('image.'));
+      setTools(artTools);
+      setSelectedTool(current => artTools.some((tool: ToolDef) => tool.name === current)
         ? current
-        : resp.tools[0]?.name || '');
+        : artTools[0]?.name || '');
     } catch (error) {
       const message = error instanceof Error ? error.message : 'The tools manifest could not be loaded.';
       setTools([]);
@@ -70,6 +68,7 @@ export const AiToolAssistant: React.FC = () => {
           const base64Data = resp.result?.image_base64 || resp.result?.data;
           if (base64Data) {
             createProposal(
+              'art',
               selectedTool === 'image.inpaint' ? 'image_inpaint' : 'image_generate',
               base64Data,
             );
@@ -77,8 +76,6 @@ export const AiToolAssistant: React.FC = () => {
           } else {
             toast.error('The tool succeeded without returning image data.');
           }
-        } else if (selectedTool.startsWith('audio.')) {
-          toast.error('Audio composition is unavailable; no audio proposal was created.');
         }
       } else {
         toast.error(resp?.error || 'Tool execution failed');
@@ -126,9 +123,9 @@ export const AiToolAssistant: React.FC = () => {
       </select>
 
       {manifestError && (
-        <p role="alert" className="text-[10px] text-red-300">
-          AI tools are unavailable: {manifestError}
-        </p>
+        <ThemedAlert variant="destructive" className="p-2 text-xs">
+          <span className="min-w-0 break-words">AI tools are unavailable: {manifestError}</span>
+        </ThemedAlert>
       )}
 
       {!manifestError && tools.length === 0 && (
@@ -177,31 +174,6 @@ export const AiToolAssistant: React.FC = () => {
               </label>
             </div>
           </>
-        )}
-
-        {selectedTool.startsWith('audio.') && (
-          <div className="flex gap-2">
-            <label className="flex-1 flex flex-col gap-1 text-[9px] text-studio-text-dim uppercase font-bold">
-              BPM
-              <input
-                type="number"
-                min={60}
-                max={200}
-                value={params.bpm || 120}
-                onChange={e => handleParamChange('bpm', parseInt(e.target.value) || 120)}
-                className="bg-black/40 border border-studio-border rounded px-1.5 py-1 text-xs font-mono"
-              />
-            </label>
-            <label className="flex-1 flex flex-col gap-1 text-[9px] text-studio-text-dim uppercase font-bold">
-              Key
-              <input
-                type="text"
-                value={params.key || 'C'}
-                onChange={e => handleParamChange('key', e.target.value)}
-                className="bg-black/40 border border-studio-border rounded px-1.5 py-1 text-xs font-mono"
-              />
-            </label>
-          </div>
         )}
 
         <button

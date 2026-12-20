@@ -76,14 +76,13 @@ echo ""
 # Check for Python interpreter with comprehensive detection
 PYTHON_CMD=""
 PYTHON_VERSION=""
-PYTHON_MIN_VERSION="3.9"
+PYTHON_MIN_VERSION="3.10"
 
 # Try different Python executables in order of preference
 python_candidates=(
     "python3.12"
     "python3.11"
     "python3.10"
-    "python3.9"
     "python3"
     "python"
     "/usr/bin/python3"
@@ -109,9 +108,9 @@ done
 
 if [ -z "$PYTHON_CMD" ]; then
     error_exit "No supported Python interpreter found" \
-        "Install Python 3.9 through 3.12 using your system package manager:" \
-        "  - Debian/Ubuntu: sudo apt update && sudo apt install python3.9 python3-pip" \
-        "  - RedHat/Fedora: sudo dnf install python3.9 python3-pip" \
+        "Install Python 3.10 through 3.12 using your system package manager:" \
+        "  - Debian/Ubuntu: sudo apt update && sudo apt install python3.10 python3-pip" \
+        "  - RedHat/Fedora: sudo dnf install python3.10 python3-pip" \
         "  - Arch Linux: sudo pacman -S python python-pip" \
         "  - From source: https://python.org"
 fi

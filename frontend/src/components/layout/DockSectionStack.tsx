@@ -124,7 +124,7 @@ export function DockSectionStack({ storageKey, children, className }: DockSectio
 
   return (
     <DockSectionContext.Provider value={context}>
-      <div className={className}>{orderedChildren.map(({ child }, index) => (
+      <div className={`studio-dock-section-stack ${className || ''}`}>{orderedChildren.map(({ child }, index) => (
         <React.Fragment key={isValidElement(child) ? child.key ?? index : index}>
           {child}
         </React.Fragment>

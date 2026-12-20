@@ -4,7 +4,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Badge } from '@/components/ui/themed'
 import { Select } from '@/components/ui/themed'
 import { Alert, AlertDescription } from '@/components/ui/themed'
-import { CheckCircle, AlertCircle, Zap, RefreshCw } from 'lucide-react'
+import { CheckCircle, Zap, RefreshCw } from 'lucide-react'
 import { TruncatedText } from '../common/TruncatedText'
 
 export const ApiKeySelector: React.FC = () => {
@@ -68,8 +68,10 @@ export const ApiKeySelector: React.FC = () => {
         </CardHeader>
         <CardContent className="space-y-4">
           {/* Status Alert */}
-          <Alert className={status.type === 'error' ? 'border-studio-error' : status.type === 'warning' ? 'border-studio-warning' : 'border-studio-success'}>
-            {status.type === 'error' && <AlertCircle className="h-4 w-4 text-studio-error" />}
+          <Alert
+            variant={status.type === 'error' ? 'destructive' : 'default'}
+            className={status.type === 'error' ? 'border-studio-error' : status.type === 'warning' ? 'border-studio-warning' : 'border-studio-success'}
+          >
             {status.type === 'warning' && <RefreshCw className="h-4 w-4 text-studio-warning" />}
             {status.type === 'success' && <CheckCircle className="h-4 w-4 text-studio-success" />}
             <AlertDescription>{status.message}</AlertDescription>

@@ -2,8 +2,15 @@ import React, { useEffect, useRef, useState } from 'react';
 import axios from 'axios';
 import { FolderPlus, Image as ImageIcon, Music, Palette, Trash2, Upload } from 'lucide-react';
 import { projectsApi } from '../../services/api';
+import { ThemedAlert } from '../../components/ui/themed/ThemedAlert';
 import { ACTIVE_PROJECT_KEY } from '../../core/projectState';
-import type { ProjectReference, ReferenceRole, StudioProject } from '../../types/api';
+import type {
+  AssetCandidateRecord,
+  AssetPipelineProjectState,
+  ProjectReference,
+  ReferenceRole,
+  StudioProject,
+} from '../../types/api';
 
 interface ProjectReferenceLibraryProps {
   onProjectChange: (projectId: string | null) => Promise<void>;
@@ -16,12 +23,73 @@ const getErrorMessage = (error: unknown) => {
   if (axios.isAxiosError(error)) {
     const detail = error.response?.data?.detail;
     if (typeof detail === 'string') return detail;
+    if (detail && typeof detail === 'object' && 'message' in detail) {
+      const message = detail.message;
+      if (typeof message === 'string') return message;
+    }
   }
   return error instanceof Error ? error.message : 'An unexpected error occurred.';
 };
 
 const isImageFile = (file: File) =>
   file.type.startsWith('image/') || /\.(png|jpe?g|webp)$/i.test(file.name);
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null;
+
+const getRigPartIds = (
+  rigRecipe: AssetPipelineProjectState['rig_recipe'],
+): string[] | null => {
+  const parts = rigRecipe?.parts;
+  if (!Array.isArray(parts)) return null;
+
+  const partIds: string[] = [];
+  for (const part of parts) {
+    if (!isRecord(part) || typeof part.part_id !== 'string' || !part.part_id.trim()) {
+      return null;
+    }
+    partIds.push(part.part_id);
+  }
+
+  return partIds.length > 0 && new Set(partIds).size === partIds.length ? partIds : null;
+};
+
+const hasCompleteApprovedBaseSet = (
+  requiredPartIds: string[] | null,
+  candidates: AssetCandidateRecord[],
+) => {
+  if (!requiredPartIds) return false;
+
+  const approved = candidates.filter(candidate => candidate.status === 'approved');
+  const approvedKeys = new Set<string>();
+  for (const candidate of approved) {
+    if (candidate.validation_report?.result !== 'passed') return false;
+    const key = `${candidate.part_id}\u0000${candidate.variant_id ?? ''}`;
+    if (approvedKeys.has(key)) return false;
+    approvedKeys.add(key);
+  }
+
+  return requiredPartIds.every(partId =>
+    approved.some(candidate => candidate.part_id === partId && candidate.variant_id == null),
+  );
+};
+
+const downloadBlob = (blob: Blob, filename: string) => {
+  const url = URL.createObjectURL(blob);
+  try {
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.append(link);
+    try {
+      link.click();
+    } finally {
+      link.remove();
+    }
+  } finally {
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+};
 
 export const ProjectReferenceLibrary: React.FC<ProjectReferenceLibraryProps> = ({
   onProjectChange,
@@ -31,6 +99,9 @@ export const ProjectReferenceLibrary: React.FC<ProjectReferenceLibraryProps> = (
 }) => {
   const [projects, setProjects] = useState<StudioProject[]>([]);
   const [references, setReferences] = useState<ProjectReference[]>([]);
+  const [reviewCandidates, setReviewCandidates] = useState<AssetCandidateRecord[]>([]);
+  const [requiredRigPartIds, setRequiredRigPartIds] = useState<string[] | null>(null);
+  const [rejectReasons, setRejectReasons] = useState<Record<string, string>>({});
   const [projectName, setProjectName] = useState('');
   const [detailsName, setDetailsName] = useState('');
   const [detailsDescription, setDetailsDescription] = useState('');
@@ -43,8 +114,17 @@ export const ProjectReferenceLibrary: React.FC<ProjectReferenceLibraryProps> = (
   const initialSelectedProjectId = useRef(selectedProjectId);
   const [isLoadingProjects, setIsLoadingProjects] = useState(true);
   const [isLoadingReferences, setIsLoadingReferences] = useState(false);
+  const [isLoadingReview, setIsLoadingReview] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
-  const [status, setStatus] = useState('');
+  const [assetPackOperation, setAssetPackOperation] = useState<'import' | 'export' | null>(null);
+  const [assetPackProgress, setAssetPackProgress] = useState<number | null>(null);
+  const [status, setStatusState] = useState<{
+    message: string;
+    tone: 'info' | 'success' | 'error';
+  } | null>(null);
+  const setStatus = (message: string, tone: 'info' | 'success' | 'error' = 'info') => {
+    setStatusState(message ? { message, tone } : null);
+  };
 
   useEffect(() => {
     let active = true;
@@ -61,13 +141,13 @@ export const ProjectReferenceLibrary: React.FC<ProjectReferenceLibraryProps> = (
         if (nextProjectId !== preferredProjectId) {
           onProjectChange(nextProjectId || null).catch(error => {
             if (active) {
-              setStatus(`Could not load project editor state: ${getErrorMessage(error)}`);
+              setStatus(`Could not load project editor state: ${getErrorMessage(error)}`, 'error');
             }
           });
         }
       })
       .catch(error => {
-        if (active) setStatus(`Could not load projects: ${getErrorMessage(error)}`);
+        if (active) setStatus(`Could not load projects: ${getErrorMessage(error)}`, 'error');
       })
       .finally(() => {
         if (active) setIsLoadingProjects(false);
@@ -106,7 +186,7 @@ export const ProjectReferenceLibrary: React.FC<ProjectReferenceLibraryProps> = (
         if (active) setReferences(loadedReferences);
       })
       .catch(error => {
-        if (active) setStatus(`Could not load references: ${getErrorMessage(error)}`);
+        if (active) setStatus(`Could not load references: ${getErrorMessage(error)}`, 'error');
       })
       .finally(() => {
         if (active) setIsLoadingReferences(false);
@@ -117,7 +197,51 @@ export const ProjectReferenceLibrary: React.FC<ProjectReferenceLibraryProps> = (
     };
   }, [selectedProjectId, isLoadingProjects]);
 
+  useEffect(() => {
+    if (isLoadingProjects) return;
+    if (!selectedProjectId) {
+      setReviewCandidates([]);
+      setRequiredRigPartIds(null);
+      setRejectReasons({});
+      setIsLoadingReview(false);
+      return;
+    }
+
+    let active = true;
+    setReviewCandidates([]);
+    setRequiredRigPartIds(null);
+    setIsLoadingReview(true);
+    projectsApi.getAssetPipelineState(selectedProjectId)
+      .then(state => {
+        if (active) {
+          setReviewCandidates(state?.review_state?.candidates ?? []);
+          setRequiredRigPartIds(getRigPartIds(state?.rig_recipe));
+          setRejectReasons({});
+        }
+      })
+      .catch(error => {
+        if (active) setStatus(`Could not load asset reviews: ${getErrorMessage(error)}`, 'error');
+      })
+      .finally(() => {
+        if (active) setIsLoadingReview(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [selectedProjectId, isLoadingProjects]);
+
   const selectedProject = projects.find(project => project.id === selectedProjectId);
+  const approvedCandidateCount = reviewCandidates.filter(
+    candidate => candidate.status === 'approved',
+  ).length;
+  const pendingCandidateCount = reviewCandidates.filter(
+    candidate => candidate.status === 'pending',
+  ).length;
+  const canExportAssetPack = hasCompleteApprovedBaseSet(
+    requiredRigPartIds,
+    reviewCandidates,
+  );
 
   const selectProject = async (projectId: string) => {
     setIsBusy(true);
@@ -126,7 +250,7 @@ export const ProjectReferenceLibrary: React.FC<ProjectReferenceLibraryProps> = (
       await onProjectChange(projectId || null);
       setSelectedProjectId(projectId);
     } catch (error) {
-      setStatus(`Could not switch projects: ${getErrorMessage(error)}`);
+      setStatus(`Could not switch projects: ${getErrorMessage(error)}`, 'error');
     } finally {
       setIsBusy(false);
     }
@@ -148,13 +272,13 @@ export const ProjectReferenceLibrary: React.FC<ProjectReferenceLibraryProps> = (
       try {
         await onProjectChange(project.id);
       } catch (error) {
-        setStatus(`Project created, but its editor state could not be loaded: ${getErrorMessage(error)}`);
+        setStatus(`Project created, but its editor state could not be loaded: ${getErrorMessage(error)}`, 'error');
         return;
       }
       setSelectedProjectId(project.id);
       setProjectName('');
     } catch (error) {
-      setStatus(`Could not create project: ${getErrorMessage(error)}`);
+      setStatus(`Could not create project: ${getErrorMessage(error)}`, 'error');
     } finally {
       setIsBusy(false);
     }
@@ -178,9 +302,9 @@ export const ProjectReferenceLibrary: React.FC<ProjectReferenceLibraryProps> = (
         current.map(project => project.id === updatedProject.id ? updatedProject : project),
       );
       setIsEditingProject(false);
-      setStatus('Project details saved.');
+      setStatus('Project details saved.', 'success');
     } catch (error) {
-      setStatus(`Could not save project details: ${getErrorMessage(error)}`);
+      setStatus(`Could not save project details: ${getErrorMessage(error)}`, 'error');
     } finally {
       setIsBusy(false);
     }
@@ -205,9 +329,9 @@ export const ProjectReferenceLibrary: React.FC<ProjectReferenceLibraryProps> = (
         isImageFile(file) ? role : undefined,
       );
       setReferences(current => [reference, ...current]);
-      setStatus(`Added ${reference.original_filename}.`);
+      setStatus(`Added ${reference.original_filename}.`, 'success');
     } catch (error) {
-      setStatus(`Upload failed: ${getErrorMessage(error)}`);
+      setStatus(`Upload failed: ${getErrorMessage(error)}`, 'error');
     } finally {
       setIsBusy(false);
     }
@@ -221,9 +345,9 @@ export const ProjectReferenceLibrary: React.FC<ProjectReferenceLibraryProps> = (
     try {
       await projectsApi.deleteReference(selectedProjectId, reference.id);
       setReferences(current => current.filter(item => item.id !== reference.id));
-      setStatus(`Deleted ${reference.original_filename}.`);
+      setStatus(`Deleted ${reference.original_filename}.`, 'success');
     } catch (error) {
-      setStatus(`Could not delete reference: ${getErrorMessage(error)}`);
+      setStatus(`Could not delete reference: ${getErrorMessage(error)}`, 'error');
     } finally {
       setIsBusy(false);
     }
@@ -236,23 +360,10 @@ export const ProjectReferenceLibrary: React.FC<ProjectReferenceLibraryProps> = (
     try {
       await onBeforeExport();
       const bundle = await projectsApi.exportBundle(selectedProjectId);
-      const url = URL.createObjectURL(bundle);
-      try {
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = `artifex-project-${selectedProjectId}.zip`;
-        document.body.append(link);
-        try {
-          link.click();
-        } finally {
-          link.remove();
-        }
-      } finally {
-        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      }
-      setStatus('Project bundle exported.');
+      downloadBlob(bundle, `artifex-project-${selectedProjectId}.zip`);
+      setStatus('Project bundle exported.', 'success');
     } catch (error) {
-      setStatus(`Could not export project: ${getErrorMessage(error)}`);
+      setStatus(`Could not export project: ${getErrorMessage(error)}`, 'error');
     } finally {
       setIsBusy(false);
     }
@@ -267,13 +378,97 @@ export const ProjectReferenceLibrary: React.FC<ProjectReferenceLibraryProps> = (
       try {
         await onProjectChange(project.id);
       } catch (error) {
-        setStatus(`Project imported, but its editor state could not be loaded: ${getErrorMessage(error)}`);
+        setStatus(`Project imported, but its editor state could not be loaded: ${getErrorMessage(error)}`, 'error');
         return;
       }
       setSelectedProjectId(project.id);
-      setStatus(`Imported "${project.name}".`);
+      setStatus(`Imported "${project.name}".`, 'success');
     } catch (error) {
-      setStatus(`Could not import project: ${getErrorMessage(error)}`);
+      setStatus(`Could not import project: ${getErrorMessage(error)}`, 'error');
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const importAssetPack = async (file: File) => {
+    setIsBusy(true);
+    setAssetPackOperation('import');
+    setAssetPackProgress(0);
+    setStatus(`Importing asset pack "${file.name}"...`);
+    try {
+      const project = await projectsApi.importAssetPack(file, setAssetPackProgress);
+      setProjects(current => [
+        project,
+        ...current.filter(existing => existing.id !== project.id),
+      ]);
+      try {
+        await onProjectChange(project.id);
+      } catch (error) {
+        setStatus(
+          `Asset pack imported as "${project.name}", but its editor state could not be loaded: ${getErrorMessage(error)}`,
+          'error',
+        );
+        return;
+      }
+      setSelectedProjectId(project.id);
+      setStatus(`Imported "${project.name}". Candidates require review before export.`, 'success');
+    } catch (error) {
+      setStatus(`Could not import asset pack: ${getErrorMessage(error)}`, 'error');
+    } finally {
+      setIsBusy(false);
+      setAssetPackOperation(null);
+      setAssetPackProgress(null);
+    }
+  };
+
+  const exportAssetPack = async () => {
+    if (!selectedProjectId || !canExportAssetPack) return;
+    setIsBusy(true);
+    setAssetPackOperation('export');
+    setAssetPackProgress(0);
+    setStatus('Preparing approved asset pack...');
+    try {
+      await onBeforeExport();
+      const pack = await projectsApi.exportAssetPack(
+        selectedProjectId,
+        setAssetPackProgress,
+      );
+      downloadBlob(pack, `artifex-asset-pack-${selectedProjectId}.zip`);
+      setStatus('Approved asset pack exported.', 'success');
+    } catch (error) {
+      setStatus(`Could not export asset pack: ${getErrorMessage(error)}`, 'error');
+    } finally {
+      setIsBusy(false);
+      setAssetPackOperation(null);
+      setAssetPackProgress(null);
+    }
+  };
+
+  const decideCandidate = async (
+    candidate: AssetCandidateRecord,
+    action: 'approve' | 'reject',
+  ) => {
+    const reason = rejectReasons[candidate.candidate_id]?.trim() ?? '';
+    if (action === 'reject' && !reason) {
+      setStatus('Enter a reason before rejecting a candidate.', 'error');
+      return;
+    }
+
+    setIsBusy(true);
+    setStatus(`${action === 'approve' ? 'Approving' : 'Rejecting'} ${candidate.part_id}...`);
+    try {
+      const updated = await projectsApi.decideAssetCandidate(
+        selectedProjectId,
+        candidate.candidate_id,
+        { action, reason: action === 'reject' ? reason : undefined },
+      );
+      setReviewCandidates(current => current.map(item =>
+        item.candidate_id === updated.candidate_id ? updated : item,
+      ));
+      setRejectReasons(current => ({ ...current, [candidate.candidate_id]: '' }));
+      setStatus(`Candidate ${candidate.part_id} ${action === 'approve' ? 'approved' : 'rejected'}.`, 'success');
+    } catch (error) {
+      setStatus(`Could not ${action} candidate: ${getErrorMessage(error)}`, 'error');
     } finally {
       setIsBusy(false);
     }
@@ -285,9 +480,12 @@ export const ProjectReferenceLibrary: React.FC<ProjectReferenceLibraryProps> = (
     setStatus('');
     try {
       const used = await onUseImageReference(reference);
-      setStatus(used ? `Opened ${reference.original_filename} on the canvas.` : 'Open cancelled.');
+      setStatus(
+        used ? `Opened ${reference.original_filename} on the canvas.` : 'Open cancelled.',
+        used ? 'success' : 'info',
+      );
     } catch (error) {
-      setStatus(`Could not open image reference: ${getErrorMessage(error)}`);
+      setStatus(`Could not open image reference: ${getErrorMessage(error)}`, 'error');
     } finally {
       setIsBusy(false);
     }
@@ -301,9 +499,10 @@ export const ProjectReferenceLibrary: React.FC<ProjectReferenceLibraryProps> = (
       const colorCount = await onExtractImagePalette(reference);
       setStatus(
         `Applied ${colorCount} colors from ${reference.original_filename}; the image itself was not sent to generation.`,
+        'success',
       );
     } catch (error) {
-      setStatus(`Could not extract palette: ${getErrorMessage(error)}`);
+      setStatus(`Could not extract palette: ${getErrorMessage(error)}`, 'error');
     } finally {
       setIsBusy(false);
     }
@@ -345,6 +544,61 @@ export const ProjectReferenceLibrary: React.FC<ProjectReferenceLibraryProps> = (
               </button>
             )}
           </div>
+          <div className="flex flex-col gap-1">
+            <div className="flex gap-2">
+              <label className="flex flex-1 items-center justify-center gap-1 rounded border border-dashed border-studio-border py-1.5 text-[9px] text-studio-text-dim hover:border-studio-accent hover:text-white cursor-pointer">
+                <Upload size={11} />
+                Import asset pack
+                <input
+                  type="file"
+                  accept=".zip,application/zip"
+                  disabled={isBusy || isEditingProject}
+                  className="sr-only"
+                  onChange={event => {
+                    const file = event.currentTarget.files?.[0];
+                    event.currentTarget.value = '';
+                    if (file) void importAssetPack(file);
+                  }}
+                />
+              </label>
+              {selectedProjectId && (
+                <button
+                  type="button"
+                  onClick={() => void exportAssetPack()}
+                  disabled={
+                    isBusy
+                    || isEditingProject
+                    || isLoadingReview
+                    || !canExportAssetPack
+                  }
+                  title={
+                    !requiredRigPartIds
+                      ? 'A valid rig recipe is required before exporting'
+                      : !canExportAssetPack
+                        ? 'Approve one validated base candidate for every rig part before exporting'
+                        : 'Export approved candidates; the server revalidates the pack'
+                  }
+                  className="flex-1 rounded border border-studio-border py-1.5 text-[9px] text-studio-text-dim hover:text-white disabled:opacity-40"
+                >
+                  Export approved pack
+                </button>
+              )}
+            </div>
+            {assetPackOperation && (
+              <div role="status" aria-live="polite" className="flex flex-col gap-1">
+                <p className="text-[9px] text-studio-text-dim">
+                  {assetPackOperation === 'import' ? 'Uploading asset pack' : 'Downloading approved pack'}
+                  {assetPackProgress !== null ? ` · ${assetPackProgress}%` : ''}
+                </p>
+                <progress
+                  aria-label={assetPackOperation === 'import' ? 'Asset pack upload progress' : 'Asset pack download progress'}
+                  max={100}
+                  value={assetPackProgress ?? undefined}
+                  className="h-1 w-full"
+                />
+              </div>
+            )}
+          </div>
           <label className="flex flex-col gap-1 text-[9px] font-bold uppercase text-studio-text-dim">
             Active local project
             <select
@@ -353,7 +607,7 @@ export const ProjectReferenceLibrary: React.FC<ProjectReferenceLibraryProps> = (
                 void selectProject(event.target.value);
               }}
               disabled={isBusy || isEditingProject}
-              className="bg-black/40 border border-studio-border rounded px-2 py-1 text-xs normal-case"
+              className="studio-native-select rounded px-2 py-1 text-xs normal-case"
             >
               <option value="">Select a project</option>
               {projects.map(project => (
@@ -470,13 +724,129 @@ export const ProjectReferenceLibrary: React.FC<ProjectReferenceLibraryProps> = (
 
       {selectedProjectId && (
         <>
+          <section aria-label="Asset candidate review" className="flex flex-col gap-2 rounded border border-studio-border/60 bg-black/20 p-2">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-[9px] font-bold uppercase text-studio-text-dim">
+                Asset candidate review
+              </h3>
+              {!isLoadingReview && (
+                <span className="text-[9px] text-studio-text-dim">
+                  {approvedCandidateCount} approved · {pendingCandidateCount} pending
+                </span>
+              )}
+            </div>
+            {isLoadingReview ? (
+              <p className="text-[10px] text-studio-text-dim">Loading candidate reviews...</p>
+            ) : reviewCandidates.length === 0 ? (
+              <p className="text-[10px] text-studio-text-dim">No candidates in this project.</p>
+            ) : (
+              <>
+                <p className="text-[9px] leading-relaxed text-studio-text-dim">
+                  Only approved candidates are exported. Export requires one validated, approved base candidate for every rig part; the server revalidates the pack.
+                </p>
+                {reviewCandidates.map(candidate => {
+                  const validationPassed =
+                    candidate.validation_report?.result === 'passed';
+                  const rejectReason = rejectReasons[candidate.candidate_id] ?? '';
+
+                  return (
+                    <article
+                      key={candidate.candidate_id}
+                      className="flex flex-col gap-2 rounded border border-studio-border/60 p-2"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="break-all text-[10px] text-studio-text">
+                            {candidate.part_id}
+                            {candidate.variant_id ? ` · ${candidate.variant_id}` : ''}
+                          </p>
+                          <p className="break-all text-[9px] text-studio-text-dim">
+                            {candidate.candidate_id} · {candidate.status}
+                          </p>
+                        </div>
+                        <span
+                          className={`shrink-0 text-[9px] ${
+                            candidate.status === 'approved'
+                              ? 'text-emerald-400'
+                              : candidate.status === 'rejected'
+                                ? 'text-red-400'
+                                : validationPassed
+                                  ? 'text-amber-300'
+                                  : 'text-red-300'
+                          }`}
+                        >
+                          {candidate.validation_report?.result ?? 'unvalidated'}
+                        </span>
+                      </div>
+                      {candidate.reason && (
+                        <p className="break-words text-[9px] text-studio-text-dim">
+                          Review reason: {candidate.reason}
+                        </p>
+                      )}
+                      {candidate.validation_report && (
+                        <details className="text-[9px] text-studio-text-dim">
+                          <summary className="cursor-pointer">Validation checks</summary>
+                          <ul className="mt-1 flex flex-col gap-1 pl-3">
+                            {candidate.validation_report.checks.map(check => (
+                              <li key={check.check_id} className="break-words">
+                                {check.status}: {check.message}
+                              </li>
+                            ))}
+                          </ul>
+                        </details>
+                      )}
+                      {candidate.status === 'pending' && (
+                        <>
+                          {!validationPassed && (
+                            <p className="text-[9px] text-red-300">
+                              Approval is disabled until all required validation checks pass.
+                            </p>
+                          )}
+                          <input
+                            value={rejectReason}
+                            onChange={event => setRejectReasons(current => ({
+                              ...current,
+                              [candidate.candidate_id]: event.target.value,
+                            }))}
+                            aria-label={`Rejection reason for ${candidate.part_id}`}
+                            placeholder="Reason required to reject"
+                            maxLength={500}
+                            disabled={isBusy}
+                            className="bg-black/40 border border-studio-border rounded px-2 py-1 text-[10px]"
+                          />
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              onClick={() => void decideCandidate(candidate, 'approve')}
+                              disabled={isBusy || !validationPassed}
+                              className="flex-1 rounded border border-studio-border py-1 text-[9px] text-studio-text-dim hover:text-white disabled:opacity-40"
+                            >
+                              Approve
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void decideCandidate(candidate, 'reject')}
+                              disabled={isBusy || !rejectReason.trim()}
+                              className="flex-1 rounded border border-studio-border py-1 text-[9px] text-studio-text-dim hover:text-red-300 disabled:opacity-40"
+                            >
+                              Reject
+                            </button>
+                          </div>
+                        </>
+                      )}
+                    </article>
+                  );
+                })}
+              </>
+            )}
+          </section>
           <label className="flex flex-col gap-1 text-[9px] font-bold uppercase text-studio-text-dim">
             Image reference role
             <select
               value={role}
               onChange={event => setRole(event.target.value as ReferenceRole)}
               disabled={isBusy}
-              className="bg-black/40 border border-studio-border rounded px-2 py-1 text-xs normal-case"
+              className="studio-native-select rounded px-2 py-1 text-xs normal-case"
             >
               <option value="style">Style</option>
               <option value="composition">Composition</option>
@@ -574,7 +944,16 @@ export const ProjectReferenceLibrary: React.FC<ProjectReferenceLibraryProps> = (
         </>
       )}
 
-      {status && <p role="status" className="break-words text-[9px] text-studio-text-dim">{status}</p>}
+      {status?.tone === 'error'
+        ? <ThemedAlert variant="destructive" className="break-words p-2 text-xs">{status.message}</ThemedAlert>
+        : status && (
+          <p
+            role="status"
+            className={`break-words text-[9px] ${status.tone === 'success' ? 'text-studio-success' : 'text-studio-text-dim'}`}
+          >
+            {status.message}
+          </p>
+        )}
       <p className="text-[9px] leading-relaxed text-studio-text-dim">
         Reference images can be opened on canvas or used to extract fixed output colors. Their image content is not sent to generation. Sharing and training are not enabled.
       </p>

@@ -1,11 +1,16 @@
 import axios, { type AxiosRequestConfig } from 'axios';
 import type {
   ArtGenerationRequest,
+  AssetCandidateRecord,
+  AssetPipelineProjectState,
+  CandidateDecisionRequest,
+  CandidateValidationRequest,
   ExtractedReferencePalette,
   GenerationRequest,
   GenerationResponse,
   ImageGenerationResult,
   LocalModelDiscoveryResponse,
+  PluginManifest,
   ProjectReference,
   ReferenceRole,
   StudioProject,
@@ -204,6 +209,37 @@ export const projectsApi = {
         timeout: 120000,
       },
     )).data,
+  getAssetPipelineState: async (projectId: string) => {
+    const response = await projectsClient.get<AssetPipelineProjectState>(
+      `/api/projects/${projectId}/asset-pipeline-state`,
+    );
+    return response.status === 204 ? null : response.data;
+  },
+  saveAssetPipelineState: async (
+    projectId: string,
+    state: AssetPipelineProjectState,
+  ) =>
+    (await projectsClient.put<AssetPipelineProjectState>(
+      `/api/projects/${projectId}/asset-pipeline-state`,
+      state,
+    )).data,
+  validateAssetCandidate: async (
+    projectId: string,
+    candidate: CandidateValidationRequest,
+  ) =>
+    (await projectsClient.post<AssetCandidateRecord>(
+      `/api/projects/${projectId}/asset-pipeline/candidates/validate`,
+      candidate,
+    )).data,
+  decideAssetCandidate: async (
+    projectId: string,
+    candidateId: string,
+    decision: CandidateDecisionRequest,
+  ) =>
+    (await projectsClient.post<AssetCandidateRecord>(
+      `/api/projects/${projectId}/asset-pipeline/candidates/${candidateId}/decision`,
+      decision,
+    )).data,
   delete: async (projectId: string) =>
     (await projectsClient.delete(`/api/projects/${projectId}`)).data,
   exportBundle: async (projectId: string) =>
@@ -214,6 +250,39 @@ export const projectsApi = {
     const form = new FormData();
     form.append('file', file);
     return (await projectsClient.post<StudioProject>('/api/projects/bundle', form)).data;
+  },
+  exportAssetPack: async (
+    projectId: string,
+    onProgress?: (percent: number | null) => void,
+  ) =>
+    (await projectsClient.get<Blob>(
+      `/api/projects/${projectId}/asset-pipeline/pack`,
+      {
+        responseType: 'blob',
+        onDownloadProgress: event => onProgress?.(
+          event.total && event.total > 0
+            ? Math.round((event.loaded / event.total) * 100)
+            : null,
+        ),
+      },
+    )).data,
+  importAssetPack: async (
+    file: File,
+    onProgress?: (percent: number | null) => void,
+  ) => {
+    const form = new FormData();
+    form.append('file', file);
+    return (await projectsClient.post<StudioProject>(
+      '/api/projects/asset-packs/import',
+      form,
+      {
+        onUploadProgress: event => onProgress?.(
+          event.total && event.total > 0
+            ? Math.round((event.loaded / event.total) * 100)
+            : null,
+        ),
+      },
+    )).data;
   },
   listReferences: async (projectId: string) =>
     (await projectsClient.get<{ references: ProjectReference[]; total: number }>(
@@ -256,6 +325,21 @@ export const projectsApi = {
     `${API_BASE_URL}/api/projects/${projectId}/references/${referenceId}/content`,
   deleteReference: async (projectId: string, referenceId: string) =>
     (await projectsClient.delete(`/api/projects/${projectId}/references/${referenceId}`)).data,
+};
+
+export const pluginsApi = {
+  list: async () =>
+    (await projectsClient.get<{ plugins: PluginManifest[]; active: PluginManifest[] }>(
+      '/api/plugins',
+    )).data,
+  register: async (manifest: PluginManifest) =>
+    (await projectsClient.post<PluginManifest>('/api/plugins', manifest)).data,
+  activate: async (pluginId: string) =>
+    (await projectsClient.post<PluginManifest>(`/api/plugins/${pluginId}/activate`)).data,
+  deactivate: async (pluginId: string) =>
+    (await projectsClient.post<PluginManifest>(`/api/plugins/${pluginId}/deactivate`)).data,
+  unload: async (pluginId: string) =>
+    (await projectsClient.delete<PluginManifest>(`/api/plugins/${pluginId}`)).data,
 };
 
 // Audio API

@@ -7,9 +7,8 @@ import { ApiStatusChecker } from './components/common/ApiStatusChecker'
 import ChatPanel from './components/ChatPanel'
 import { useStudioStore } from './core/useStudioStore'
 import { useWorktree } from './core/useWorktree'
-import { EXTENSION_REGISTRY } from './features/registry'
-import { StudioErrorBoundary } from './features/common/components/StudioErrorBoundary'
-import { GlobalErrorBoundary } from './features/common/components/StudioErrorBoundary'
+import type { StudioExtension } from './core/extensions/registry'
+import { GlobalErrorBoundary, StudioErrorBoundary } from './core/ui/StudioErrorBoundary'
 import { useTheme } from './core/ThemeContext'
 import { ThemeProvider } from './core/ThemeProvider'
 import { ThemeConfigProvider } from './core/ThemeConfigProvider'
@@ -20,7 +19,11 @@ import { MaterialButton } from './components/common/MaterialButton'
 import { ThemeCustomizationPanel } from './components/ThemeCustomizationPanel'
 import { DockWorkspace } from './components/layout/DockWorkspace'
 
-function InnerApp() {
+interface AppProps {
+  extensions: readonly StudioExtension[]
+}
+
+function InnerApp({ extensions }: AppProps) {
   const {
     connected,
     metrics,
@@ -32,14 +35,15 @@ function InnerApp() {
     activateProject,
   } = useStudioStore()
   const { isReviewMode, discardProposal, activeProposalId } = useWorktree()
-  const [activeExtId, setActiveExtId] = useState(EXTENSION_REGISTRY[0].id)
+  const [activeExtId, setActiveExtId] = useState(extensions[0].id)
   const [isLoaded, setIsLoaded] = useState(false)
   const [showHelp, setShowHelp] = useState(false)
+  const [activityAttentionKey, setActivityAttentionKey] = useState<string>()
   const { theme, isDark } = useTheme()
   
   const [showThemePanel, setShowThemePanel] = useState(false)
 
-  const activeExt = EXTENSION_REGISTRY.find(e => e.id === activeExtId) || EXTENSION_REGISTRY[0]
+  const activeExt = extensions.find(extension => extension.id === activeExtId) || extensions[0]
   const vram = metrics?.vram
 
   // Initialize keyboard shortcuts
@@ -100,14 +104,34 @@ function InnerApp() {
 
   return (
     <div className="flex flex-col h-full overflow-hidden">
-      <Toaster position="top-right" toastOptions={{
-        style: {
-          background: 'rgb(var(--studio-panel))',
-          color: 'rgb(var(--studio-text))',
-          fontSize: '11px',
-          border: '1px solid rgb(var(--studio-border))',
-        }
-      }} />
+      <Toaster
+        position="top-right"
+        toastOptions={{
+          duration: 4000,
+          style: {
+            background: 'rgb(var(--studio-panel))',
+            color: 'rgb(var(--studio-text))',
+            fontSize: '12px',
+            border: '1px solid rgb(var(--studio-border))',
+          },
+          success: {
+            duration: 3000,
+            style: { borderLeft: '3px solid rgb(var(--studio-success))' },
+            iconTheme: {
+              primary: 'rgb(var(--studio-success))',
+              secondary: 'rgb(var(--studio-panel))',
+            },
+          },
+          error: {
+            duration: 5000,
+            style: { borderLeft: '3px solid rgb(var(--studio-error))' },
+            iconTheme: {
+              primary: 'rgb(var(--studio-error))',
+              secondary: 'rgb(var(--studio-panel))',
+            },
+          },
+        }}
+      />
       
       {/* Help Modal */}
       {showHelp && (
@@ -137,10 +161,10 @@ function InnerApp() {
         </div>
       )}
 
-      <div className="flex-1 flex overflow-hidden">
+      <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* Extension Switcher Sidebar */}
         <div className="w-12 bg-studio-sidebar-bg border-r border-studio-border flex flex-col items-center py-4 gap-4">
-          {EXTENSION_REGISTRY.map(ext => (
+          {extensions.map(ext => (
             <button
               key={ext.id}
               onClick={() => setActiveExtId(ext.id)}
@@ -216,8 +240,13 @@ function InnerApp() {
                 title: 'History & Activity',
                 icon: History,
                 defaultZone: 'right',
+                attentionKey: activityAttentionKey,
                 content: (
-                  <ChatPanel activeExtension={activeExt} onOpenProfiles={() => setActiveExtId('api-keys')} />
+                  <ChatPanel
+                    activeExtension={activeExt}
+                    onOpenProfiles={() => setActiveExtId('api-keys')}
+                    onProposalAdded={setActivityAttentionKey}
+                  />
                 ),
               },
             ]}
@@ -260,7 +289,7 @@ function InnerApp() {
       )}
 
       {/* Bottom Status Bar */}
-      <div className={`h-6 ${connected ? 'bg-studio-accent' : 'bg-studio-error'} text-white flex items-center px-3 justify-between text-[10px] font-bold`}>
+      <div className={`h-6 shrink-0 ${connected ? 'bg-studio-accent' : 'bg-studio-error'} flex items-center justify-between px-3 text-[10px] font-bold text-white`}>
         <div className="flex items-center gap-4">
           <ApiStatusChecker />
           <div className="flex items-center gap-1" title={persistenceError || undefined}>
@@ -300,15 +329,15 @@ function InnerApp() {
             </span>
           </div>
           <div className="flex items-center gap-2">
-            <MaterialButton
-              variant="ghost"
-              size="icon"
+            <button
+              type="button"
               onClick={() => setShowHelp(true)}
+              aria-label="Help"
               title="Help (F1)"
-              className="h-6 w-6 p-0"
+              className="flex h-6 w-6 items-center justify-center rounded text-white/90 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
             >
               <HelpCircle size={12} />
-            </MaterialButton>
+            </button>
           </div>
         </div>
         <div className="text-xs text-white/80 truncate" title={`Theme: ${theme}`}>
@@ -319,13 +348,17 @@ function InnerApp() {
   )
 }
 
-function App() {
+function App({ extensions }: AppProps) {
+  if (extensions.length === 0) {
+    throw new Error('The studio cannot start without a registered extension.')
+  }
+
   return (
     <ApiKeyProvider>
       <ThemeProvider>
         <ThemeConfigProvider>
           <GlobalErrorBoundary>
-            <InnerApp />
+            <InnerApp extensions={extensions} />
           </GlobalErrorBoundary>
         </ThemeConfigProvider>
       </ThemeProvider>
