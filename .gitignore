@@ -143,4 +143,5 @@ yarn-error.log*
 # Unified Editing Studio Specific
 backend/models/*
 !backend/models/asset_pipeline_schemas.py
+!backend/models/plugin_manifest_schemas.py
 studio_output/
