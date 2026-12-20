@@ -1,0 +1,57 @@
+{
+  "title": "Editor de Imágenes",
+  "tools": {
+    "brush": "Pincel",
+    "eraser": "Borrador",
+    "fill": "Relleno",
+    "crop": "Recortar",
+    "transform": "Transformar",
+    "select": "Seleccionar"
+  },
+  "layers": {
+    "title": "Capas",
+    "add": "Agregar Capa",
+    "delete": "Eliminar Capa",
+    "duplicate": "Duplicar Capa",
+    "moveUp": "Mover Arriba",
+    "moveDown": "Mover Abajo",
+    "visibility": "Alternar Visibilidad",
+    "opacity": "Opacidad",
+    "merge": "Combinar Capas",
+    "select": "Seleccionar",
+    "selectMultiple": "Seleccionar Múltiples",
+    "noLayers": "Sin Capas",
+    "stroke": "Trazo",
+    "layer": "Capa",
+    "image": "Imagen"
+  },
+  "generation": {
+    "title": "Generación con IA",
+    "prompt": "Prompt",
+    "generate": "Generar",
+    "cancel": "Cancelar",
+    "regenerate": "Regenerar",
+    "style": "Estilo",
+    "quality": "Calidad",
+    "size": "Tamaño"
+  },
+  "export": {
+    "title": "Exportar Imagen",
+    "format": "Formato",
+    "png": "PNG",
+    "jpeg": "JPEG",
+    "gif": "GIF",
+    "svg": "SVG",
+    "webp": "WebP",
+    "quality": "Calidad",
+    "scale": "Escala",
+    "background": "Fondo",
+    "transparent": "Transparente",
+    "white": "Blanco",
+    "black": "Negro",
+    "custom": "Personalizado",
+    "download": "Descargar",
+    "preview": "Vista Previa"
+  },
+  "navigationLabel": "Estudio de Arte"
+}

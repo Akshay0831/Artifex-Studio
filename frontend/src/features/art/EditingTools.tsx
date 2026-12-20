@@ -16,31 +16,91 @@ import {
 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import { ToolType, ToolSettings, ShapeType } from './types';
+import { StudioNativeSelect } from '../../core/ui/Controls';
+import { type CanvasBounds, getObjectBounds } from './canvasBounds';
 
 interface EditingToolsProps {
   canvas: Canvas | null;
   activeTool: ToolType;
   toolSettings: ToolSettings;
   onSettingsChange: (settings: Partial<ToolSettings>) => void;
+  documentBounds: CanvasBounds | null;
+  contentBounds: CanvasBounds | null;
+  onDocumentBoundsChange: (bounds: CanvasBounds | null) => void;
 }
 
 const EditingTools: React.FC<EditingToolsProps> = ({ 
   canvas, 
   activeTool, 
   toolSettings,
-  onSettingsChange 
+  onSettingsChange,
+  documentBounds,
+  contentBounds,
+  onDocumentBoundsChange,
 }) => {
   const [selectedShape, setSelectedShape] = useState<ShapeType>(ShapeType.RECTANGLE);
   const [fontSize, setFontSize] = useState<number>(24);
   const [fontFamily, setFontFamily] = useState<string>('sans-serif');
   const [cropWidth, setCropWidth] = useState<number>(512);
   const [cropHeight, setCropHeight] = useState<number>(512);
+  const [cropLeft, setCropLeft] = useState<number>(0);
+  const [cropTop, setCropTop] = useState<number>(0);
 
   // Adjustment values for active object or base image
   const [brightness, setBrightness] = useState<number>(0);
   const [contrast, setContrast] = useState<number>(0);
   const [saturation, setSaturation] = useState<number>(0);
   const [blur, setBlur] = useState<number>(0);
+  const [hasFilterTarget, setHasFilterTarget] = useState(false);
+  const currentBounds = documentBounds ?? contentBounds;
+  const currentBoundsLeft = currentBounds?.left;
+  const currentBoundsTop = currentBounds?.top;
+  const currentBoundsWidth = currentBounds?.width;
+  const currentBoundsHeight = currentBounds?.height;
+
+  useEffect(() => {
+    if (!canvas) {
+      setHasFilterTarget(false);
+      return;
+    }
+
+    const updateFilterTarget = () => {
+      const activeObject = canvas.getActiveObject();
+      setHasFilterTarget(
+        Boolean(
+          activeObject &&
+          (activeObject as fabric.Object & { type?: string }).type === 'image' &&
+          typeof (activeObject as fabric.Object & { applyFilters?: unknown }).applyFilters === 'function'
+        )
+      );
+    };
+
+    updateFilterTarget();
+    canvas.on('selection:created', updateFilterTarget);
+    canvas.on('selection:updated', updateFilterTarget);
+    canvas.on('selection:cleared', updateFilterTarget);
+    canvas.on('object:modified', updateFilterTarget);
+
+    return () => {
+      canvas.off('selection:created', updateFilterTarget);
+      canvas.off('selection:updated', updateFilterTarget);
+      canvas.off('selection:cleared', updateFilterTarget);
+      canvas.off('object:modified', updateFilterTarget);
+    };
+  }, [canvas]);
+
+  useEffect(() => {
+    if (
+      currentBoundsLeft === undefined ||
+      currentBoundsTop === undefined ||
+      currentBoundsWidth === undefined ||
+      currentBoundsHeight === undefined
+    ) return;
+    setCropWidth(currentBoundsWidth);
+    setCropHeight(currentBoundsHeight);
+    setCropLeft(currentBoundsLeft);
+    setCropTop(currentBoundsTop);
+  }, [currentBoundsLeft, currentBoundsTop, currentBoundsWidth, currentBoundsHeight]);
 
   // Bind mouse click for text placement when TEXT tool is active
   useEffect(() => {
@@ -137,9 +197,20 @@ const EditingTools: React.FC<EditingToolsProps> = ({
   // Canvas Crop Execution
   const applyCanvasCrop = () => {
     if (!canvas) return;
-    canvas.setDimensions({ width: cropWidth, height: cropHeight });
-    canvas.renderAll();
-    toast.success(`Canvas resized to ${cropWidth}x${cropHeight}`);
+    if (!Number.isFinite(cropLeft) || !Number.isFinite(cropTop) ||
+      !Number.isInteger(cropWidth) || !Number.isInteger(cropHeight) ||
+      cropWidth < 1 || cropHeight < 1 || cropWidth > 8192 || cropHeight > 8192) {
+      toast.error('Enter finite canvas coordinates and whole-number dimensions between 1 and 8192 pixels.');
+      return;
+    }
+
+    onDocumentBoundsChange({
+      left: Math.round(cropLeft),
+      top: Math.round(cropTop),
+      width: cropWidth,
+      height: cropHeight,
+    });
+    toast.success(`Fixed document bounds set to ${cropWidth}x${cropHeight}`);
   };
 
   // Marquee Selection Operations
@@ -150,27 +221,20 @@ const EditingTools: React.FC<EditingToolsProps> = ({
       toast.error('Draw a marquee selection first');
       return;
     }
-    const left = marqueeObj.left || 0;
-    const top = marqueeObj.top || 0;
-    const width = Math.round(marqueeObj.getScaledWidth());
-    const height = Math.round(marqueeObj.getScaledHeight());
+    const bounds = getObjectBounds(marqueeObj);
+    if (!bounds) {
+      toast.error('Could not read the selection bounds');
+      return;
+    }
+    const { left, top, width, height } = bounds;
 
     if (width < 10 || height < 10) {
       toast.error('Marquee selection is too small to crop');
       return;
     }
 
-    // Offset all objects
-    canvas.getObjects().forEach(o => {
-      if (o !== marqueeObj) {
-        o.left = (o.left || 0) - left;
-        o.top = (o.top || 0) - top;
-        o.setCoords();
-      }
-    });
-
     canvas.remove(marqueeObj);
-    canvas.setDimensions({ width, height });
+    onDocumentBoundsChange({ left, top, width, height });
     canvas.renderAll();
     toast.success(`Canvas cropped to ${width}x${height}`);
   };
@@ -362,8 +426,8 @@ const EditingTools: React.FC<EditingToolsProps> = ({
             />
           </label>
           <label className="flex flex-col gap-1 text-xs">
-            <span className="text-[10px] text-studio-text-dim uppercase">Font Family</span>
-            <select
+              <span className="text-[10px] text-studio-text-dim uppercase">Font Family</span>
+              <StudioNativeSelect
               value={fontFamily}
               onChange={e => setFontFamily(e.target.value)}
               className="bg-black/40 border border-studio-border rounded px-2 py-1 text-xs text-white"
@@ -373,7 +437,7 @@ const EditingTools: React.FC<EditingToolsProps> = ({
               <option value="monospace">Monospace</option>
               <option value="cursive">Cursive</option>
               <option value="impact">Impact</option>
-            </select>
+            </StudioNativeSelect>
           </label>
           <label className="flex items-center justify-between text-xs">
             <span className="text-[10px] text-studio-text-dim uppercase">Text Color</span>
@@ -462,25 +526,43 @@ const EditingTools: React.FC<EditingToolsProps> = ({
           <span className="text-[10px] text-studio-text-dim uppercase font-bold">Resize / Crop Canvas</span>
           <div className="grid grid-cols-2 gap-2">
             <label className="flex flex-col gap-1 text-xs">
+              <span className="text-[10px] text-studio-text-dim">Left (px)</span>
+              <input
+                type="number"
+                value={cropLeft}
+                onChange={e => setCropLeft(Number(e.target.value))}
+                className="bg-studio-input-bg border border-studio-border rounded px-2 py-1 text-xs text-studio-text"
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-xs">
+              <span className="text-[10px] text-studio-text-dim">Top (px)</span>
+              <input
+                type="number"
+                value={cropTop}
+                onChange={e => setCropTop(Number(e.target.value))}
+                className="bg-studio-input-bg border border-studio-border rounded px-2 py-1 text-xs text-studio-text"
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-xs">
               <span className="text-[10px] text-studio-text-dim">Width (px)</span>
               <input
                 type="number"
-                min={64}
-                max={2048}
+                min={1}
+                max={8192}
                 value={cropWidth}
                 onChange={e => setCropWidth(Number(e.target.value))}
-                className="bg-black/40 border border-studio-border rounded px-2 py-1 text-xs text-white"
+                className="bg-studio-input-bg border border-studio-border rounded px-2 py-1 text-xs text-studio-text"
               />
             </label>
             <label className="flex flex-col gap-1 text-xs">
               <span className="text-[10px] text-studio-text-dim">Height (px)</span>
               <input
                 type="number"
-                min={64}
-                max={2048}
+                min={1}
+                max={8192}
                 value={cropHeight}
                 onChange={e => setCropHeight(Number(e.target.value))}
-                className="bg-black/40 border border-studio-border rounded px-2 py-1 text-xs text-white"
+                className="bg-studio-input-bg border border-studio-border rounded px-2 py-1 text-xs text-studio-text"
               />
             </label>
           </div>
@@ -489,7 +571,7 @@ const EditingTools: React.FC<EditingToolsProps> = ({
               <button
                 key={size}
                 type="button"
-                onClick={() => { setCropWidth(size); setCropHeight(size); }}
+                onClick={() => { setCropWidth(size); setCropHeight(size); setCropLeft(0); setCropTop(0); }}
                 className="flex-1 py-1 bg-black/30 border border-studio-border rounded text-[10px] hover:bg-studio-hover"
               >
                 {size}x{size}
@@ -501,17 +583,41 @@ const EditingTools: React.FC<EditingToolsProps> = ({
             onClick={applyCanvasCrop}
             className="w-full py-1.5 bg-studio-accent text-white font-bold text-xs rounded hover:bg-studio-accent/80 transition-all shadow-sm"
           >
-            Apply Canvas Dimensions
+            Set Document Bounds
           </button>
+          <button
+            type="button"
+            onClick={() => onDocumentBoundsChange(null)}
+            disabled={!documentBounds}
+            className="w-full rounded border border-studio-border py-1.5 text-[10px] text-studio-text-dim hover:bg-studio-hover disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            Use automatic content bounds
+          </button>
+          <p className="text-[10px] leading-relaxed text-studio-text-dim">
+            {documentBounds
+              ? `Fixed export bounds: ${documentBounds.width} × ${documentBounds.height}px.`
+              : currentBounds
+                ? `Automatic content bounds: ${currentBounds.width} × ${currentBounds.height}px.`
+                : 'No artwork yet; export dimensions will follow the first layer.'}
+          </p>
         </div>
       )}
 
       {/* IMAGE ADJUSTMENTS SECTION */}
-      <div className="border-t border-studio-border pt-3 space-y-3">
+      <fieldset
+        disabled={!hasFilterTarget}
+        aria-disabled={!hasFilterTarget}
+        className="art-image-adjustments border-t border-studio-border pt-3 space-y-3"
+      >
         <div className="flex items-center gap-1.5 text-[10px] font-bold text-studio-text-dim uppercase tracking-wider">
           <Sliders size={13} className="text-studio-accent" />
           <span>Color & Filter Adjustments</span>
         </div>
+        {!hasFilterTarget && (
+          <p className="text-[10px] leading-relaxed text-studio-text-dim">
+            Select an image layer to enable adjustments.
+          </p>
+        )}
 
         <label className="flex flex-col gap-1 text-xs">
           <div className="flex justify-between text-[10px]">
@@ -606,7 +712,7 @@ const EditingTools: React.FC<EditingToolsProps> = ({
         >
           Reset All Adjustments
         </button>
-      </div>
+      </fieldset>
     </div>
   );
 };

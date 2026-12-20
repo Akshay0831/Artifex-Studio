@@ -1,0 +1,13 @@
+{
+  "id": "7d1579dd-6f42-41f7-9a06-f88ffcecae74",
+  "name": "7d1579dd-6f42-41f7-9a06-f88ffcecae74",
+  "description": "",
+  "tags": [],
+  "config": {
+    "model": "stable-diffusion",
+    "quality": "high"
+  },
+  "created_at": 1797509164.2260475,
+  "updated_at": 1797509164.2260475,
+  "references": []
+}

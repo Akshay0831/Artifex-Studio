@@ -1,9 +1,9 @@
-import axios from 'axios';
 import { useEffect, useState } from 'react';
 import * as Y from 'yjs';
 import { projectsApi } from '../services/api';
 import { ACTIVE_PROJECT_KEY } from './projectState';
 import type { StudioExtension } from './extensions/registry';
+import { ApiErrorHandler } from '../utils/apiErrorHandler';
 
 interface StudioDocument {
   projectId: string | null;
@@ -115,11 +115,7 @@ export function configureStudioStoreExtensions(extensions: readonly StudioExtens
 }
 
 function getErrorMessage(error: unknown) {
-  if (axios.isAxiosError(error)) {
-    const detail = error.response?.data?.detail;
-    if (typeof detail === 'string') return detail;
-  }
-  return error instanceof Error ? error.message : 'An unexpected persistence error occurred.';
+  return ApiErrorHandler.handleError(error);
 }
 
 function enqueueSave(state: StudioDocument) {

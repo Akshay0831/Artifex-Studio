@@ -2,6 +2,10 @@ import { Music } from 'lucide-react'
 import type { StudioExtension } from '../../core/extensions/registry'
 import { AudioControls } from './AudioControls'
 import AudioMixer from './AudioMixer'
+import { DEFAULT_AUDIO_LAYERS, DEFAULT_SONG_ZONES } from './types'
+import en from './locales/en.json'
+import es from './locales/es.json'
+import fr from './locales/fr.json'
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -9,6 +13,11 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 export const audioExtension: StudioExtension = {
   id: 'audio',
   name: 'Audio Mixer',
+  localization: {
+    namespace: 'audioMixer',
+    nameKey: 'navigationLabel',
+    resources: { en, es, fr },
+  },
   icon: Music,
   primaryView: AudioMixer,
   sidebarControls: AudioControls,
@@ -20,12 +29,8 @@ export const audioExtension: StudioExtension = {
     mood: 'Neutral',
     composer: 'standard',
     effects: { eq: true, reverb: false, delay: false, compression: true },
-    layers: [
-      { name: 'Bass', volume: 0, pan: 0, active: true },
-      { name: 'Lead', volume: 0, pan: 0, active: true },
-      { name: 'Drums', volume: 0, pan: 0, active: true },
-      { name: 'Ambient', volume: 0, pan: 0, active: false },
-    ],
+    layers: DEFAULT_AUDIO_LAYERS,
+    zones: DEFAULT_SONG_ZONES,
   },
   onSceneAnalysis: (analysis, state, projectConfig) => {
     if (projectConfig.get('autoSyncAudio') !== true) return

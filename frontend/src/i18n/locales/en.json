@@ -6,11 +6,8 @@
     "error": "An error occurred",
     "retry": "Retry"
   },
-  
   "navigation": {
     "home": "Home",
-    "imageEditor": "Image Editor",
-    "audioMixer": "Audio Mixer",
     "chat": "Chat",
     "settings": "Settings",
     "help": "Help",
@@ -19,101 +16,6 @@
     "newProject": "New Project",
     "openProject": "Open Project"
   },
-  
-  "imageEditor": {
-    "title": "Image Editor",
-    "tools": {
-      "brush": "Brush",
-      "eraser": "Eraser",
-      "fill": "Fill",
-      "crop": "Crop",
-      "transform": "Transform",
-      "select": "Select"
-    },
-    "layers": {
-      "title": "Layers",
-      "add": "Add Layer",
-      "delete": "Delete Layer",
-      "duplicate": "Duplicate Layer",
-      "moveUp": "Move Up",
-      "moveDown": "Move Down",
-      "visibility": "Toggle Visibility",
-      "opacity": "Opacity",
-      "merge": "Merge Layers",
-      "select": "Select",
-      "selectMultiple": "Select Multiple",
-      "noLayers": "No Layers",
-      "stroke": "Stroke",
-      "layer": "Layer",
-      "image": "Image"
-    },
-    "generation": {
-      "title": "AI Generation",
-      "prompt": "Prompt",
-      "generate": "Generate",
-      "cancel": "Cancel",
-      "regenerate": "Regenerate",
-      "style": "Style",
-      "quality": "Quality",
-      "size": "Size"
-    },
-    "export": {
-      "title": "Export Image",
-      "format": "Format",
-      "png": "PNG",
-      "jpeg": "JPEG",
-      "gif": "GIF",
-      "svg": "SVG",
-      "webp": "WebP",
-      "quality": "Quality",
-      "scale": "Scale",
-      "background": "Background",
-      "transparent": "Transparent",
-      "white": "White",
-      "black": "Black",
-      "custom": "Custom",
-      "download": "Download",
-      "preview": "Preview"
-    }
-  },
-  
-  "audioMixer": {
-    "title": "Audio Mixer",
-    "tracks": {
-      "add": "Add Track",
-      "delete": "Delete Track",
-      "mute": "Mute",
-      "solo": "Solo",
-      "volume": "Volume",
-      "pan": "Pan",
-      "effects": "Effects"
-    },
-    "generation": {
-      "title": "AI Audio Generation",
-      "style": "Style",
-      "mood": "Mood",
-      "tempo": "Tempo",
-      "key": "Key",
-      "genre": "Genre",
-      "generate": "Generate",
-      "cancel": "Cancel",
-      "regenerate": "Regenerate"
-    },
-    "export": {
-      "title": "Export Audio",
-      "format": "Format",
-      "mp3": "MP3",
-      "wav": "WAV",
-      "flac": "FLAC",
-      "aac": "AAC",
-      "quality": "Quality",
-      "bitrate": "Bitrate",
-      "sampleRate": "Sample Rate",
-      "download": "Download",
-      "preview": "Preview"
-    }
-  },
-  
   "chat": {
     "title": "AI Assistant",
     "placeholder": "Ask me anything about your project...",
@@ -124,7 +26,6 @@
     "copy": "Copy",
     "export": "Export"
   },
-  
   "monitoring": {
     "title": "System Monitor",
     "gpu": "GPU",
@@ -137,7 +38,6 @@
     "warning": "Warning",
     "critical": "Critical"
   },
-  
   "settings": {
     "title": "Settings",
     "general": "General",
@@ -157,7 +57,6 @@
     "save": "Save",
     "cancel": "Cancel"
   },
-  
   "keyboard": {
     "shortcuts": "Keyboard Shortcuts",
     "help": "Help",
@@ -169,7 +68,6 @@
     "zoomOut": "Zoom Out",
     "fitToScreen": "Fit to Screen"
   },
-  
   "messages": {
     "success": "Success",
     "error": "Error",
@@ -190,7 +88,6 @@
     "uploaded": "Uploaded successfully",
     "downloaded": "Downloaded successfully"
   },
-  
   "errors": {
     "network": "Network error occurred",
     "gpu": "GPU not available",
@@ -201,49 +98,11 @@
     "backupFailed": "Backup failed",
     "restoreFailed": "Restore failed",
     "scalingError": "Scaling operation failed",
-    "configError": "Configuration error"
-  },
-  
-  "production": {
-    "dashboard": "Production Dashboard",
-    "lastUpdated": "Last Updated",
-    "refresh": "Refresh",
-    "systemHealth": "System Health",
-    "backupStatus": "Backup Status",
-    "scalingStatus": "Scaling Status",
-    "configStatus": "Configuration Status",
-    "backupDirectory": "Backup Directory",
-    "diskSpace": "Disk Space",
-    "autoBackup": "Auto Backup",
-    "instances": "Instances",
-    "cpuUsage": "CPU Usage",
-    "memoryUsage": "Memory Usage",
-    "autoScaling": "Auto Scaling",
-    "enabled": "Enabled",
-    "disabled": "Disabled",
-    "currentEnvironment": "Current Environment",
-    "availableEnvironments": "Available Environments",
-    "quickActions": "Quick Actions",
-    "createBackup": "Create Backup",
-    "scaleUp": "Scale Up",
-    "configSettings": "Config Settings",
-    "monitoring": "Monitoring",
-    "backup": "Backup",
-    "config": "Configuration",
-    "monitoringDescription": "Real-time system monitoring and metrics",
-    "backupDescription": "Backup and restore operations",
-    "configDescription": "Environment and system configuration",
-    "loading": "Loading production data...",
-    "healthy": "Healthy",
-    "degraded": "Degraded",
-    "error": "Error",
-    "warning": "Warning"
-  }
+    "configError": "Configuration error",
     "serverError": "Server error",
     "timeout": "Request timed out",
     "unknown": "Unknown error"
   },
-  
   "common": {
     "actions": {
       "add": "Add",
@@ -267,21 +126,18 @@
       "undo": "Undo",
       "redo": "Redo"
     },
-    
     "size": {
       "small": "Small",
       "medium": "Medium",
       "large": "Large",
       "xlarge": "Extra Large"
     },
-    
     "quality": {
       "low": "Low",
       "medium": "Medium",
       "high": "High",
       "ultra": "Ultra"
     },
-    
     "time": {
       "second": "Second",
       "seconds": "Seconds",
@@ -292,23 +148,42 @@
       "day": "Day",
       "days": "Days"
     },
-    
     "format": {
       "date": "MM/DD/YYYY",
       "time": "HH:MM:SS",
       "datetime": "MM/DD/YYYY HH:MM:SS"
     }
   },
-  
   "production": {
     "title": "Production Dashboard",
     "overview": "Manage and monitor your production environment",
+    "lastUpdated": "Last Updated",
+    "systemHealth": "System Health",
+    "healthy": "Healthy",
+    "degraded": "Degraded",
+    "error": "Error",
+    "warning": "Warning",
+    "backupStatus": "Backup Status",
+    "scalingStatus": "Scaling Status",
+    "configStatus": "Configuration Status",
+    "backupDirectory": "Backup Directory",
+    "diskSpace": "Disk Space",
+    "autoBackup": "Auto Backup",
+    "autoScaling": "Auto Scaling",
+    "disabled": "Disabled",
+    "currentEnvironment": "Current Environment",
+    "availableEnvironments": "Available Environments",
+    "createBackup": "Create Backup",
+    "scaleUp": "Scale Up",
+    "configSettings": "Config Settings",
+    "accessDenied": "You do not have permission to access this page.",
+    "contactAdmin": "Contact your administrator to request access.",
     "monitoring": "Monitoring",
-    "monitoringDescription": "Real-time system metrics and scaling recommendations",
+    "monitoringDescription": "Real-time system monitoring and metrics",
     "backup": "Backup Management",
-    "backupDescription": "Create, manage, and restore system backups",
+    "backupDescription": "Backup and restore operations",
     "config": "Configuration",
-    "configDescription": "Multi-environment configuration management",
+    "configDescription": "Environment and system configuration",
     "systemStatus": "System Status",
     "status": "Status",
     "instances": "Instances",
@@ -328,7 +203,6 @@
     "autoRefreshOn": "On",
     "autoRefreshOff": "Off",
     "refresh": "Refresh",
-    "lastUpdate": "Last Update",
     "systemMetrics": "System Metrics",
     "cpuUsage": "CPU Usage",
     "memoryUsage": "Memory Usage",
@@ -392,7 +266,6 @@
     "statistics": "Statistics",
     "totalBackups": "Total Backups",
     "totalSize": "Total Size",
-    "projectBackups": "Project Backups",
     "backupInterval": "Configured Interval",
     "hours": "hours",
     "autoBackupSchedule": "Automatic Backup Status",
@@ -409,8 +282,6 @@
     "restoreBackup": "Restore Backup",
     "restoreConfirmation": "Restore from backup:",
     "cancel": "Cancel",
-    "currentConfig": "Current Configuration",
-    "database": "Database",
     "api": "API"
   }
 }

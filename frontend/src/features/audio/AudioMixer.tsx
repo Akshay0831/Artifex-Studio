@@ -33,6 +33,7 @@ import TrackEffectsInspector from './TrackEffectsInspector';
 import PianoRoll from './PianoRoll';
 import WaveformDisplay from './WaveformDisplay';
 import AiSongRecreator from './AiSongRecreator';
+import './audio-editor.css';
 
 const AudioMixer: React.FC = () => {
   const { featureMaps } = useStudioStore();

@@ -1,5 +1,6 @@
 import React, { useState, forwardRef } from 'react'
 import { cn } from '../../utils/cn'
+import { StudioNativeSelect } from '../../core/ui/Controls'
 
 export interface MaterialInputProps {
   type?: 'text' | 'email' | 'password' | 'number' | 'search' | 'url'
@@ -162,7 +163,7 @@ export const MaterialSelect: React.FC<MaterialSelectProps> = ({
     'text-studio-text placeholder-studio-text-dim focus:outline-none',
     error ? 'border-studio-error focus:border-studio-error' : 'border-studio-border focus:border-studio-accent',
     disabled && 'opacity-50 cursor-not-allowed',
-    'py-2.5 px-4 pr-8 rounded-lg appearance-none cursor-pointer',
+    'py-2.5 px-4 pr-8 rounded-lg cursor-pointer',
     className
   )
 
@@ -182,12 +183,13 @@ export const MaterialSelect: React.FC<MaterialSelectProps> = ({
       )}
       
       <div className="relative">
-        <select
+        <StudioNativeSelect
           value={value}
           onChange={handleChange}
           onFocus={handleFocus}
           onBlur={handleBlur}
           disabled={disabled}
+          aria-invalid={error || undefined}
           className={selectClasses}
         >
           <option value="" disabled>{placeholder}</option>
@@ -196,18 +198,7 @@ export const MaterialSelect: React.FC<MaterialSelectProps> = ({
               {option.label}
             </option>
           ))}
-        </select>
-        
-        <div className="absolute right-3 top-1/2 transform -translate-y-1/2 pointer-events-none">
-          <svg
-            className="w-4 h-4 text-studio-text-dim"
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-          >
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-          </svg>
-        </div>
+        </StudioNativeSelect>
       </div>
       
       {hasError && (

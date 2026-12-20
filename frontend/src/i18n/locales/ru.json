@@ -8,8 +8,6 @@
   },
   "navigation": {
     "home": "Главная",
-    "imageEditor": "Редактор изображений",
-    "audioMixer": "Аудио микшер",
     "chat": "Чат",
     "settings": "Настройки",
     "help": "Помощь",
@@ -26,9 +24,8 @@
       "cancel": "Отмена"
     }
   },
-  
   "production": {
-    "dashboard": "Панель управления",
+    "title": "Панель управления",
     "lastUpdated": "Последнее обновление",
     "refresh": "Обновить",
     "systemHealth": "Состояние системы",

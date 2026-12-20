@@ -1,0 +1,37 @@
+{
+  "title": "Mélangeur Audio",
+  "tracks": {
+    "add": "Ajouter Piste",
+    "delete": "Supprimer Piste",
+    "mute": "Sourdine",
+    "solo": "Solo",
+    "volume": "Volume",
+    "pan": "Balance",
+    "effects": "Effets"
+  },
+  "generation": {
+    "title": "Génération Audio IA",
+    "style": "Style",
+    "mood": "Humeur",
+    "tempo": "Tempo",
+    "key": "Tonalité",
+    "genre": "Genre",
+    "generate": "Générer",
+    "cancel": "Annuler",
+    "regenerate": "Régénérer"
+  },
+  "export": {
+    "title": "Exporter Audio",
+    "format": "Format",
+    "mp3": "MP3",
+    "wav": "WAV",
+    "flac": "FLAC",
+    "aac": "AAC",
+    "quality": "Qualité",
+    "bitrate": "Débit",
+    "sampleRate": "Taux d'Échantillonnage",
+    "download": "Télécharger",
+    "preview": "Aperçu"
+  },
+  "navigationLabel": "Mélangeur Audio"
+}

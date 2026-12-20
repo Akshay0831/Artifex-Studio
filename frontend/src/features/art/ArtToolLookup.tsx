@@ -94,7 +94,7 @@ const ArtToolLookup: React.FC<ArtToolLookupProps> = ({
 
   return (
     <div className="space-y-3">
-      <div role="toolbar" aria-label="Art tools" className="grid grid-cols-7 gap-1">
+      <div role="toolbar" aria-label="Art tools" className="flex flex-wrap gap-1">
         {artTools.map(tool => {
           const Icon = tool.icon
           const shortcut = toolShortcuts[tool.id]
@@ -106,7 +106,7 @@ const ArtToolLookup: React.FC<ArtToolLookupProps> = ({
               aria-label={`${tool.name}${shortcut ? `, shortcut ${shortcut.toUpperCase()}` : ''}`}
               aria-pressed={activeTool === tool.id}
               title={`${tool.name}${shortcut ? ` (${shortcut.toUpperCase()})` : ''}`}
-              className={`flex min-w-0 items-center justify-center rounded border p-2 transition-colors ${
+              className={`flex h-9 w-9 flex-none items-center justify-center rounded border p-2 transition-colors ${
                 activeTool === tool.id
                   ? 'border-studio-accent bg-studio-panel-selected text-studio-text'
                   : 'border-studio-border text-studio-text-dim hover:bg-studio-hover hover:text-studio-text'
@@ -120,8 +120,8 @@ const ArtToolLookup: React.FC<ArtToolLookupProps> = ({
       </div>
 
       {recentToolIds.length > 0 && (
-        <div className="flex items-center gap-1" role="toolbar" aria-label="Recent tools">
-          <span className="mr-1 text-[10px] text-studio-text-dim">Recent</span>
+        <div className="flex flex-wrap items-center gap-1" role="toolbar" aria-label="Recent tools">
+          <span className="mr-1 shrink-0 text-[10px] text-studio-text-dim">Recent</span>
           {recentToolIds.map(toolId => {
             const tool = artTools.find(item => item.id === toolId)
             if (!tool) return null

@@ -6,7 +6,7 @@ import json
 import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Any, Awaitable, Callable, Dict, List, Mapping, Optional
+from typing import Any, Awaitable, Callable, Dict, List, Mapping, Optional, Tuple
 
 from comfy_sdk import Comfy
 from pydantic import ValidationError
@@ -261,6 +261,49 @@ class ComfyImageProvider(GenerationProvider):
         return output_node_id
 
     @staticmethod
+    def _requested_dimensions(
+        config: Dict[str, Any],
+    ) -> Optional[Tuple[int, int]]:
+        width = config.get("width")
+        height = config.get("height")
+        if width is None and height is None:
+            return None
+        if (
+            type(width) is not int
+            or type(height) is not int
+            or not 64 <= width <= 2048
+            or not 64 <= height <= 2048
+            or width % 8 != 0
+            or height % 8 != 0
+        ):
+            raise GenerationProviderError(
+                "invalid_generation_dimensions",
+                "Generation dimensions must be 64-2048 pixels per side and divisible by 8.",
+            )
+        return width, height
+
+    @staticmethod
+    def _validate_dimension_mapping(
+        workflow_graph: Dict[str, Any],
+        input_mapping: Mapping[str, Any],
+    ) -> None:
+        for field_name in ("width", "height"):
+            target = input_mapping.get(field_name)
+            if not isinstance(target, str) or "." not in target:
+                raise GenerationProviderError(
+                    "unsupported_generation_dimensions",
+                    f"Comfy workflow must map requested {field_name} to an input.",
+                )
+            node_id, input_name = target.split(".", 1)
+            node = workflow_graph.get(node_id)
+            inputs = node.get("inputs") if isinstance(node, dict) else None
+            if not isinstance(inputs, dict) or input_name not in inputs:
+                raise GenerationProviderError(
+                    "invalid_dimension_mapping",
+                    f"Comfy workflow has no input for mapped {field_name}.",
+                )
+
+    @staticmethod
     def _build_workflow(
         request: GenerationProviderRequest,
         recipe: Optional[ProviderRecipeV1],
@@ -276,8 +319,13 @@ class ComfyImageProvider(GenerationProvider):
                 recipe, workflow_graph, request.config
             )
 
-        workflow = copy.deepcopy(workflow_graph)
+        dimensions = ComfyImageProvider._requested_dimensions(request.config)
         input_mapping = ComfyImageProvider._input_mapping(request, recipe)
+        if dimensions is not None:
+            ComfyImageProvider._validate_dimension_mapping(
+                workflow_graph, input_mapping
+            )
+        workflow = copy.deepcopy(workflow_graph)
         values = {
             "prompt": request.prompt,
             "seed": request.seed,

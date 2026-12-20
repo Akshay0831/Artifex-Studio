@@ -8,8 +8,6 @@
   },
   "navigation": {
     "home": "首页",
-    "imageEditor": "图像编辑器",
-    "audioMixer": "音频混音器",
     "chat": "聊天",
     "settings": "设置",
     "help": "帮助",
@@ -26,9 +24,8 @@
       "cancel": "取消"
     }
   },
-  
   "production": {
-    "dashboard": "生产仪表板",
+    "title": "生产仪表板",
     "lastUpdated": "最后更新",
     "refresh": "刷新",
     "systemHealth": "系统健康",

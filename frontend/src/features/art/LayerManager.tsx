@@ -11,15 +11,72 @@ import {
   ArrowDown,
   Plus,
   Copy,
-  Sliders
+  Sliders,
+  PaintBucket
 } from 'lucide-react';
 import { Layer, ToolType } from './types';
+import { StudioNativeSelect } from '../../core/ui/Controls';
+import { toast } from 'react-hot-toast';
+import {
+  type CanvasBounds,
+  getObjectsBounds,
+} from './canvasBounds';
 
 interface LayerManagerProps {
   canvas: Canvas | null;
   onLayerSelect?: (layer: Layer | null) => void;
+  documentBounds: CanvasBounds | null;
+  contentBounds: CanvasBounds | null;
+  onDocumentBoundsChange: (bounds: CanvasBounds | null) => void;
+  onGenerationBoundsChange: (bounds: CanvasBounds | null) => void;
   selectedTool?: ToolType;
   toolSettings?: any;
+}
+
+type BackgroundPattern = 'solid' | 'grid' | 'dots' | 'checkerboard';
+
+function createBackgroundFill(color: string, pattern: BackgroundPattern): string | fabric.Pattern {
+  if (pattern === 'solid') return color;
+
+  const tile = document.createElement('canvas');
+  const tileSize = pattern === 'checkerboard' ? 32 : 24;
+  tile.width = tileSize;
+  tile.height = tileSize;
+
+  const context = tile.getContext('2d');
+  if (!context) throw new Error('Could not create the background pattern.');
+
+  const colorValue = Number.parseInt(color.slice(1), 16);
+  const red = (colorValue >> 16) & 255;
+  const green = (colorValue >> 8) & 255;
+  const blue = colorValue & 255;
+  const contrast = (red * 299 + green * 587 + blue * 114) / 1000 > 128
+    ? 'rgba(0, 0, 0, 0.18)'
+    : 'rgba(255, 255, 255, 0.18)';
+
+  context.fillStyle = color;
+  context.fillRect(0, 0, tileSize, tileSize);
+  context.fillStyle = contrast;
+  context.strokeStyle = contrast;
+
+  if (pattern === 'checkerboard') {
+    context.fillRect(0, 0, tileSize / 2, tileSize / 2);
+    context.fillRect(tileSize / 2, tileSize / 2, tileSize / 2, tileSize / 2);
+  } else if (pattern === 'grid') {
+    context.beginPath();
+    context.moveTo(0, 0);
+    context.lineTo(tileSize, 0);
+    context.moveTo(0, 0);
+    context.lineTo(0, tileSize);
+    context.lineWidth = 1;
+    context.stroke();
+  } else {
+    context.beginPath();
+    context.arc(tileSize / 2, tileSize / 2, 1.5, 0, Math.PI * 2);
+    context.fill();
+  }
+
+  return new fabric.Pattern({ source: tile, repeat: 'repeat' });
 }
 
 const BLEND_MODES: { label: string; value: GlobalCompositeOperation }[] = [
@@ -37,20 +94,43 @@ const BLEND_MODES: { label: string; value: GlobalCompositeOperation }[] = [
   { label: 'Exclusion', value: 'exclusion' },
 ];
 
-const LayerManager: React.FC<LayerManagerProps> = ({ canvas, onLayerSelect }) => {
+const LayerManager: React.FC<LayerManagerProps> = ({
+  canvas,
+  onLayerSelect,
+  documentBounds,
+  contentBounds,
+  onDocumentBoundsChange,
+  onGenerationBoundsChange,
+}) => {
   const [layers, setLayers] = useState<Layer[]>([]);
   const [selectedLayerIndex, setSelectedLayerIndex] = useState<number | null>(null);
   const [editingLayerId, setEditingLayerId] = useState<string | null>(null);
   const [tempLayerName, setTempLayerName] = useState('');
+  const [isBackgroundFillOpen, setIsBackgroundFillOpen] = useState(false);
+  const [backgroundColor, setBackgroundColor] = useState('#FFFFFF');
+  const [backgroundPattern, setBackgroundPattern] = useState<BackgroundPattern>('solid');
+  const [backgroundWidth, setBackgroundWidth] = useState(512);
+  const [backgroundHeight, setBackgroundHeight] = useState(512);
+
+  const existingBounds = documentBounds ?? contentBounds;
+  const existingBoundsWidth = existingBounds?.width;
+  const existingBoundsHeight = existingBounds?.height;
+
+  useEffect(() => {
+    if (existingBoundsWidth === undefined || existingBoundsHeight === undefined) return;
+    setBackgroundWidth(existingBoundsWidth);
+    setBackgroundHeight(existingBoundsHeight);
+  }, [existingBoundsWidth, existingBoundsHeight]);
 
   // Sync state from Fabric canvas objects
   const updateLayersFromCanvas = useCallback(() => {
     if (!canvas) return;
     const canvasLayers: Layer[] = [];
     const objects = canvas.getObjects();
+    const activeObjects = canvas.getActiveObjects();
 
     objects.forEach((obj, index) => {
-      const isSelected = canvas.getActiveObject() === obj;
+      const isSelected = activeObjects.includes(obj);
       canvasLayers.push({
         id: `layer-${index}`,
         name: (obj as any).layerName || `Layer ${index + 1}`,
@@ -64,10 +144,12 @@ const LayerManager: React.FC<LayerManagerProps> = ({ canvas, onLayerSelect }) =>
 
     setLayers(canvasLayers);
 
-    const activeObj = canvas.getActiveObject();
-    const activeIndex = activeObj ? objects.indexOf(activeObj) : -1;
+    const activeIndex = activeObjects.length > 0
+      ? objects.indexOf(activeObjects[0])
+      : -1;
     setSelectedLayerIndex(activeIndex !== -1 ? activeIndex : null);
-  }, [canvas]);
+    onGenerationBoundsChange(getObjectsBounds(activeObjects));
+  }, [canvas, onGenerationBoundsChange]);
 
   useEffect(() => {
     if (!canvas) return;
@@ -107,17 +189,85 @@ const LayerManager: React.FC<LayerManagerProps> = ({ canvas, onLayerSelect }) =>
     canvas.renderAll();
   };
 
-  const selectLayerByIndex = (index: number) => {
+  const createBackgroundFillLayer = () => {
+    if (!canvas) return;
+
+    const bounds = existingBounds ?? {
+      left: 0,
+      top: 0,
+      width: Math.round(backgroundWidth),
+      height: Math.round(backgroundHeight),
+    };
+    if (
+      !Number.isInteger(bounds.width) ||
+      !Number.isInteger(bounds.height) ||
+      !Number.isFinite(bounds.left) ||
+      !Number.isFinite(bounds.top) ||
+      bounds.width < 1 ||
+      bounds.height < 1 ||
+      bounds.width > 8192 ||
+      bounds.height > 8192
+    ) {
+      toast.error('Background dimensions must be between 1 and 8192 pixels.');
+      return;
+    }
+
+    try {
+      const background = new fabric.Rect({
+        left: bounds.left,
+        top: bounds.top,
+        originX: 'left',
+        originY: 'top',
+        width: bounds.width,
+        height: bounds.height,
+        fill: createBackgroundFill(backgroundColor, backgroundPattern),
+        strokeWidth: 0,
+        selectable: true,
+        evented: true,
+        opacity: 1,
+      });
+      (background as any).layerName = 'Background Fill';
+      (background as any).isBackgroundFill = true;
+      canvas.add(background);
+      canvas.sendObjectToBack(background);
+      if (!existingBounds) onDocumentBoundsChange(bounds);
+      canvas.renderAll();
+      setIsBackgroundFillOpen(false);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not create the background fill.');
+    }
+  };
+
+  const selectLayerByIndex = (index: number, extendSelection = false) => {
     if (!canvas) return;
     const objects = canvas.getObjects();
     const targetObj = objects[index];
-    if (targetObj) {
-      canvas.setActiveObject(targetObj);
-      canvas.renderAll();
-      setSelectedLayerIndex(index);
-      if (onLayerSelect) {
-        onLayerSelect(layers[index] || null);
-      }
+    if (!targetObj) return;
+
+    const activeObjects = canvas.getActiveObjects();
+    const selectedObjects = extendSelection
+      ? activeObjects.includes(targetObj)
+        ? activeObjects.filter(object => object !== targetObj)
+        : [...activeObjects, targetObj]
+      : [targetObj];
+
+    if (selectedObjects.length === 0) {
+      canvas.discardActiveObject();
+    } else if (selectedObjects.length === 1) {
+      canvas.setActiveObject(selectedObjects[0]);
+    } else {
+      canvas.setActiveObject(new fabric.ActiveSelection(selectedObjects, { canvas }));
+    }
+
+    canvas.renderAll();
+    setSelectedLayerIndex(selectedObjects.length > 0
+      ? objects.indexOf(selectedObjects[0])
+      : null);
+    if (onLayerSelect) {
+      const firstIndex = selectedObjects.length > 0
+        ? objects.indexOf(selectedObjects[0])
+        : -1;
+      onLayerSelect(firstIndex >= 0 ? layers[firstIndex] || null : null);
     }
   };
 
@@ -231,10 +381,33 @@ const LayerManager: React.FC<LayerManagerProps> = ({ canvas, onLayerSelect }) =>
   };
 
   const activeLayer = selectedLayerIndex !== null ? layers[selectedLayerIndex] : null;
+  const activeObjects = canvas?.getActiveObjects() ?? [];
+  const selectedBounds = getObjectsBounds(activeObjects);
 
   return (
     <div className="w-full h-full bg-studio-background flex flex-col text-studio-text select-none">
-      <div className="flex items-center justify-end gap-2 border-b border-studio-border bg-studio-header p-1.5">
+      <div className="flex items-center justify-between gap-2 border-b border-studio-border bg-studio-header p-1.5">
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setIsBackgroundFillOpen(open => !open)}
+            aria-expanded={isBackgroundFillOpen}
+            className="rounded p-1 text-studio-text-dim transition-colors hover:bg-studio-hover hover:text-studio-text"
+            title="Create a background fill layer"
+            aria-label="Create a background fill layer"
+          >
+            <PaintBucket size={15} />
+          </button>
+          <button
+            type="button"
+            onClick={createLayer}
+            className="rounded p-1 text-studio-accent transition-colors hover:bg-studio-hover"
+            title="Create new layer"
+            aria-label="Create new layer"
+          >
+            <Plus size={16} />
+          </button>
+        </div>
         <span
           className="rounded-full border border-studio-border bg-studio-panel px-1.5 py-0.5 text-[10px] text-studio-text-dim"
           aria-label={`${layers.length} layers`}
@@ -242,18 +415,76 @@ const LayerManager: React.FC<LayerManagerProps> = ({ canvas, onLayerSelect }) =>
         >
           {layers.length}
         </span>
-        <div className="flex items-center gap-1">
+      </div>
+
+      {isBackgroundFillOpen && (
+        <div className="flex flex-col gap-2 border-b border-studio-border bg-studio-panel p-2">
+          <div className="flex items-center justify-between gap-2">
+            <label htmlFor="background-fill-color" className="text-[10px] font-medium text-studio-text">
+              Fill color
+            </label>
+            <input
+              id="background-fill-color"
+              type="color"
+              value={backgroundColor}
+              onChange={event => setBackgroundColor(event.target.value.toUpperCase())}
+              className="h-7 w-10 cursor-pointer rounded border border-studio-border bg-transparent"
+            />
+          </div>
+          <label className="flex flex-col gap-1 text-[10px] text-studio-text-dim">
+            Pattern
+            <StudioNativeSelect
+              aria-label="Background fill pattern"
+              value={backgroundPattern}
+              onChange={event => setBackgroundPattern(event.target.value as BackgroundPattern)}
+              className="text-xs"
+            >
+              <option value="solid">Solid color</option>
+              <option value="grid">Grid</option>
+              <option value="dots">Dots</option>
+              <option value="checkerboard">Checkerboard</option>
+            </StudioNativeSelect>
+          </label>
+          {existingBounds ? (
+            <p className="text-[10px] leading-relaxed text-studio-text-dim">
+              Uses current document bounds: {existingBounds.width} × {existingBounds.height}px.
+            </p>
+          ) : (
+            <div className="grid grid-cols-2 gap-2">
+              <label className="flex flex-col gap-1 text-[10px] text-studio-text-dim">
+                Width
+                <input
+                  type="number"
+                  min={1}
+                  max={8192}
+                  value={backgroundWidth}
+                  onChange={event => setBackgroundWidth(Number(event.target.value))}
+                  className="w-full rounded border border-studio-border bg-studio-input-bg px-2 py-1 text-xs text-studio-text"
+                />
+              </label>
+              <label className="flex flex-col gap-1 text-[10px] text-studio-text-dim">
+                Height
+                <input
+                  type="number"
+                  min={1}
+                  max={8192}
+                  value={backgroundHeight}
+                  onChange={event => setBackgroundHeight(Number(event.target.value))}
+                  className="w-full rounded border border-studio-border bg-studio-input-bg px-2 py-1 text-xs text-studio-text"
+                />
+              </label>
+            </div>
+          )}
           <button
-            onClick={createLayer}
-            className="p-1 hover:bg-studio-hover rounded text-studio-accent transition-colors"
-            title="Create new layer"
-            aria-label="Create new layer"
             type="button"
+            onClick={createBackgroundFillLayer}
+            disabled={!canvas}
+            className="rounded bg-studio-accent px-2 py-1.5 text-[10px] font-bold text-white hover:bg-studio-accent/80 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            <Plus size={16} />
+            Add background fill
           </button>
         </div>
-      </div>
+      )}
 
       {/* Layer List - rendered in reverse stack order (top layer at top) */}
       <div className="flex-1 overflow-y-auto custom-scrollbar p-1 space-y-1">
@@ -273,11 +504,11 @@ const LayerManager: React.FC<LayerManagerProps> = ({ canvas, onLayerSelect }) =>
             .map((layer, index) => ({ layer, index }))
             .reverse()
             .map(({ layer, index }) => {
-              const isSelected = selectedLayerIndex === index;
+              const isSelected = layer.selected;
               return (
                 <div
                   key={layer.id}
-                  onClick={() => selectLayerByIndex(index)}
+                  onClick={event => selectLayerByIndex(index, event.shiftKey)}
                   className={`flex items-center justify-between p-2 rounded border transition-all cursor-pointer ${
                     isSelected
                       ? 'bg-studio-panel-selected border-studio-accent shadow-sm'
@@ -400,6 +631,19 @@ const LayerManager: React.FC<LayerManagerProps> = ({ canvas, onLayerSelect }) =>
             <Sliders size={12} />
             <span>Layer Properties: {activeLayer.name}</span>
           </div>
+          {canvas && selectedBounds && (
+            <div className="flex items-center justify-between gap-2 text-[10px] text-studio-text-dim">
+              <span>Selected bounds: {selectedBounds.width} × {selectedBounds.height}px</span>
+              <button
+                type="button"
+                onClick={() => onDocumentBoundsChange(selectedBounds)}
+                className="rounded border border-studio-border px-1.5 py-1 text-studio-text hover:bg-studio-hover disabled:cursor-not-allowed disabled:opacity-40"
+                title="Use the selected layers' combined bounds as the document/export boundary"
+              >
+                Set bounds
+              </button>
+            </div>
+          )}
 
           {/* Opacity slider */}
           <div className="flex flex-col gap-1">
@@ -420,17 +664,17 @@ const LayerManager: React.FC<LayerManagerProps> = ({ canvas, onLayerSelect }) =>
           {/* Blend Mode dropdown */}
           <div className="flex flex-col gap-1">
             <span className="text-[10px] text-studio-text-dim uppercase">Blend Mode</span>
-            <select
+            <StudioNativeSelect
               value={activeLayer.blendMode}
               onChange={(e) => setLayerBlendMode(selectedLayerIndex, e.target.value as GlobalCompositeOperation)}
-              className="w-full bg-black/40 border border-studio-border rounded px-2 py-1 text-xs text-studio-text focus:outline-none focus:border-studio-accent"
+              className="w-full rounded border border-studio-border px-2 py-1 text-xs focus:outline-none"
             >
               {BLEND_MODES.map((bm) => (
                 <option key={bm.value} value={bm.value}>
                   {bm.label}
                 </option>
               ))}
-            </select>
+            </StudioNativeSelect>
           </div>
         </div>
       )}

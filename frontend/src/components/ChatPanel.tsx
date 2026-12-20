@@ -1,21 +1,19 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Terminal, History, RotateCcw, FlaskConical, Check, X, Key } from 'lucide-react';
+import { History, RotateCcw, FlaskConical, Check, X } from 'lucide-react';
 import * as Y from 'yjs';
 import type { StudioExtension } from '../core/extensions/registry';
 import { useStudioStore } from '../core/useStudioStore';
 import { useWorktree } from '../core/useWorktree';
-import { ApiKeySidebar } from '../core/settings/ApiKeySidebar';
 import { SidebarSection } from './lookup/CollapsibleSidebar';
 import { DockSectionStack } from './layout/DockSectionStack';
 import { TruncatedText } from './common/TruncatedText';
 
 interface ChatPanelProps {
   activeExtension: StudioExtension;
-  onOpenProfiles: () => void;
   onProposalAdded: (proposalId: string) => void;
 }
 
-const ChatPanel: React.FC<ChatPanelProps> = ({ activeExtension, onOpenProfiles, onProposalAdded }) => {
+const ChatPanel: React.FC<ChatPanelProps> = ({ activeExtension, onProposalAdded }) => {
   const { yHistory } = useStudioStore();
   const { proposals, activeProposalId, startReview, commitProposal, discardProposal } = useWorktree();
   const ActivityPanel = activeExtension.activityPanel;
@@ -56,12 +54,6 @@ const ChatPanel: React.FC<ChatPanelProps> = ({ activeExtension, onOpenProfiles, 
         storageKey={`studio-activity-sections:${activeExtension.id}`}
         className="min-h-0 flex-1 overflow-y-auto bg-studio-background p-2 custom-scrollbar"
       >
-        {activeExtension.id !== 'api-keys' && (
-          <SidebarSection id="api-profiles" title="API Profiles" icon={Key}>
-            <ApiKeySidebar onOpenProfiles={onOpenProfiles} />
-          </SidebarSection>
-        )}
-
         {ActivityPanel && <ActivityPanel />}
 
         {proposalList.length > 0 && (
@@ -130,14 +122,16 @@ const ChatPanel: React.FC<ChatPanelProps> = ({ activeExtension, onOpenProfiles, 
             </div>
           </SidebarSection>
         )}
+        {!ActivityPanel && proposalList.length === 0 && history.length === 0 && (
+          <div className="flex h-full min-h-32 flex-col items-center justify-center gap-2 p-4 text-center">
+            <History size={20} className="text-studio-text-dim" aria-hidden="true" />
+            <p className="text-sm font-medium text-studio-text">No project activity yet</p>
+            <p className="max-w-xs text-xs text-studio-text-dim">
+              Proposals and editor history will appear here as you work.
+            </p>
+          </div>
+        )}
       </DockSectionStack>
-
-      <div className="h-20 border-t border-studio-border p-3 bg-studio-header flex flex-col gap-1 overflow-y-auto custom-scrollbar">
-        <div className="flex items-center gap-2 text-[9px] font-mono">
-          <Terminal size={10} className="text-blue-400" />
-          <span className="text-studio-text-dim uppercase tracking-tighter">System initialized</span>
-        </div>
-      </div>
     </div>
   );
 };

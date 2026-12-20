@@ -3,7 +3,7 @@ import base64
 import logging
 import time
 import torch
-from typing import Dict, Optional, Any, Callable, List, cast
+from typing import Dict, Optional, Any, Callable, List, Tuple, cast
 
 from config.config import Settings
 settings = Settings()
@@ -17,6 +17,7 @@ from services.exact_slot_service import exact_slot_service, ExactSlotError
 from services.generation_provider import (
     ComfyImageProvider,
     DiffusersImageProvider,
+    GenerationProviderError,
     GenerationProviderRequest,
     GenerationProviderResult,
     generation_provider_registry,
@@ -145,6 +146,53 @@ class ArtService(BaseStudioService):
             return max(10, int(inference_steps * 0.5))
         return inference_steps
 
+    @staticmethod
+    def _resolve_generation_dimensions(
+        gen_config: Dict[str, Any],
+    ) -> Optional[Tuple[int, int]]:
+        width = gen_config.get("width")
+        height = gen_config.get("height")
+        if width is None and height is None:
+            return None
+        if (
+            type(width) is not int
+            or type(height) is not int
+            or not 64 <= width <= 2048
+            or not 64 <= height <= 2048
+            or width % 8 != 0
+            or height % 8 != 0
+        ):
+            raise ValueError(
+                "Generation dimensions must be 64–2048 pixels per side and divisible by 8."
+            )
+        return width, height
+
+    @staticmethod
+    def _resolve_api_dimensions(gen_config: Dict[str, Any]) -> Tuple[int, int]:
+        dimensions = ArtService._resolve_generation_dimensions(gen_config)
+        size = gen_config.get("size")
+        if size is None:
+            return dimensions or (1024, 1024)
+        if not isinstance(size, str):
+            raise ValueError("Generation size must use the '<width>x<height>' format.")
+
+        parts = size.split("x")
+        if (
+            len(parts) != 2
+            or not parts[0]
+            or not parts[1]
+            or any(character not in "0123456789" for part in parts for character in part)
+        ):
+            raise ValueError("Generation size must use the '<width>x<height>' format.")
+
+        size_dimensions = ArtService._resolve_generation_dimensions({
+            "width": int(parts[0]),
+            "height": int(parts[1]),
+        })
+        if dimensions is not None and dimensions != size_dimensions:
+            raise ValueError("Generation width/height must match the configured size.")
+        return dimensions or size_dimensions or (1024, 1024)
+
     @trace_performance("generate_image")
     async def generate(
         self,
@@ -184,13 +232,21 @@ class ArtService(BaseStudioService):
                         stream_callback=stream_callback,
                     ),
                 )
+            except GenerationProviderError as error:
+                logger.error(
+                    "Generation provider failed (%s): %s",
+                    error.code,
+                    error.message,
+                )
+                return {"error": error.message, "error_code": error.code}
             except Exception as error:
                 logger.error("Generation provider failed: %s", error)
                 return {"error": str(error)}
             if provider_result.error_code:
                 return {
                     "error": provider_result.error_message
-                    or provider_result.error_code
+                    or provider_result.error_code,
+                    "error_code": provider_result.error_code,
                 }
             result = {
                 "image_base64": provider_result.image_base64,
@@ -480,6 +536,7 @@ class ArtService(BaseStudioService):
         )
         
         inference_steps = self._resolve_inference_steps(gen_config, model_type)
+        dimensions = self._resolve_generation_dimensions(gen_config)
         num_images = len(seeds)
 
         def callback_on_step_end(pipe, i, t, callback_kwargs):
@@ -495,12 +552,15 @@ class ArtService(BaseStudioService):
         def run_inference():
             with torch.inference_mode():
                 generators = [torch.Generator(device=self.device).manual_seed(s) for s in seeds]
-                return diffusion_pipeline(
-                    prompt=[prompt] * num_images,
-                    num_inference_steps=inference_steps,
-                    generator=generators,
-                    callback_on_step_end=callback_on_step_end if stream_callback else None
-                )
+                pipeline_options = {
+                    "prompt": [prompt] * num_images,
+                    "num_inference_steps": inference_steps,
+                    "generator": generators,
+                    "callback_on_step_end": callback_on_step_end if stream_callback else None,
+                }
+                if dimensions:
+                    pipeline_options["width"], pipeline_options["height"] = dimensions
+                return diffusion_pipeline(**pipeline_options)
 
         generation_output = await async_with_timeout(
             asyncio.to_thread(run_inference),
@@ -538,6 +598,7 @@ class ArtService(BaseStudioService):
         
         generator = torch.Generator(device=self.device).manual_seed(seed)
         inference_steps = self._resolve_inference_steps(gen_config, model_type)
+        dimensions = self._resolve_generation_dimensions(gen_config)
 
         def callback_on_step_end(pipe, i, t, callback_kwargs):
             if stream_callback:
@@ -551,12 +612,15 @@ class ArtService(BaseStudioService):
 
         def run_inference():
             with torch.inference_mode():
-                return diffusion_pipeline(
-                    prompt=prompt,
-                    num_inference_steps=inference_steps,
-                    generator=generator,
-                    callback_on_step_end=callback_on_step_end if stream_callback else None
-                )
+                pipeline_options = {
+                    "prompt": prompt,
+                    "num_inference_steps": inference_steps,
+                    "generator": generator,
+                    "callback_on_step_end": callback_on_step_end if stream_callback else None,
+                }
+                if dimensions:
+                    pipeline_options["width"], pipeline_options["height"] = dimensions
+                return diffusion_pipeline(**pipeline_options)
 
         generation_output = await async_with_timeout(
             asyncio.to_thread(run_inference),
@@ -650,6 +714,7 @@ class ArtService(BaseStudioService):
         try:
             if not api_key:
                 return {"error": "Replicate API key is required"}
+            width, height = self._resolve_api_dimensions(gen_config)
             headers = {
                 "Authorization": f"Token {api_key}",
                 "Content-Type": "application/json"
@@ -661,8 +726,8 @@ class ArtService(BaseStudioService):
                     "negative_prompt": gen_config.get("negative_prompt", ""),
                     "num_inference_steps": gen_config.get("steps", 30),
                     "guidance_scale": gen_config.get("cfg", 7.5),
-                    "width": int(gen_config.get("size", "1024x1024").split("x")[0]),
-                    "height": int(gen_config.get("size", "1024x1024").split("x")[1])
+                    "width": width,
+                    "height": height
                 },
                 "version": f"{model}-latest"
             }
@@ -738,6 +803,7 @@ class ArtService(BaseStudioService):
         try:
             if not api_key:
                 return {"error": "RunPod API key is required"}
+            width, height = self._resolve_api_dimensions(gen_config)
             headers = {
                 "Authorization": f"Bearer {api_key}",
                 "Content-Type": "application/json"
@@ -749,8 +815,8 @@ class ArtService(BaseStudioService):
                     "negative_prompt": gen_config.get("negative_prompt", ""),
                     "steps": gen_config.get("steps", 30),
                     "guidance_scale": gen_config.get("cfg", 7.5),
-                    "width": int(gen_config.get("size", "1024x1024").split("x")[0]),
-                    "height": int(gen_config.get("size", "1024x1024").split("x")[1]),
+                    "width": width,
+                    "height": height,
                     "seed": seed
                 },
                 "model": model
@@ -803,6 +869,7 @@ class ArtService(BaseStudioService):
         try:
             if not api_key:
                 return {"error": "OpenAI API key is required"}
+            width, height = self._resolve_api_dimensions(gen_config)
             headers = {
                 "Authorization": f"Bearer {api_key}",
                 "Content-Type": "application/json"
@@ -811,7 +878,7 @@ class ArtService(BaseStudioService):
             data = {
                 "prompt": prompt,
                 "n": 1,
-                "size": gen_config.get("size", "1024x1024"),
+                "size": f"{width}x{height}",
                 "quality": gen_config.get("quality", "standard"),
                 "seed": seed
             }

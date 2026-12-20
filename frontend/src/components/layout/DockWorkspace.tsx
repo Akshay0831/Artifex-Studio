@@ -1,291 +1,546 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { ChevronLeft, ChevronRight, RotateCcw } from 'lucide-react'
-import { ResizableDivider } from '../common/ResizableDivider'
-import { usePersistentPanelWidth } from './usePersistentPanelWidth'
+import { GripVertical, RotateCcw } from 'lucide-react'
+import './DockWorkspace.css'
 
-export type DockZone = 'left' | 'center' | 'right'
+export type DockAxis = 'horizontal' | 'vertical'
+
+export type DockLayoutNode =
+  | { kind: 'panel'; panelId: string }
+  | {
+      kind: 'split'
+      id?: string
+      axis: DockAxis
+      ratio: number
+      first: DockLayoutNode
+      second: DockLayoutNode
+    }
 
 export interface DockWorkspacePanel {
   id: string
   title: string
   icon: React.ComponentType<{ size?: string | number; className?: string }>
-  defaultZone: DockZone
   content: React.ReactNode
   attentionKey?: string | number
 }
 
+type DockTreeNode =
+  | { kind: 'panel'; panelId: string }
+  | {
+      kind: 'split'
+      id: string
+      axis: DockAxis
+      ratio: number
+      first: DockTreeNode
+      second: DockTreeNode
+    }
+
+type DockSplitNode = Extract<DockTreeNode, { kind: 'split' }>
+
 interface DockLayout {
-  zones: Record<DockZone, string[]>
-  active: Record<DockZone, string>
-  collapsed: Record<DockZone, boolean>
+  version: 2
+  root: DockTreeNode | null
+  collapsedPanelIds: string[]
+  activePanelId: string
 }
 
 interface DockWorkspaceProps {
   panels: DockWorkspacePanel[]
+  defaultLayout: DockLayoutNode
   storageKey?: string
-  collapsedByDefault?: DockZone[]
-  minCenterWidth?: number
 }
 
-const ZONES: DockZone[] = ['left', 'center', 'right']
 const DEFAULT_STORAGE_KEY = 'studio-dock-layout:v1'
 const DOCK_PANEL_ICON_SIZE = 14
-const COLLAPSED_DOCK_GUTTER = 5
-const COLLAPSED_DOCK_BORDER = 1
-const COLLAPSED_DOCK_WIDTH = DOCK_PANEL_ICON_SIZE + COLLAPSED_DOCK_GUTTER * 2 + COLLAPSED_DOCK_BORDER * 2
-const DEFAULT_LEFT_WIDTH = 264
-const DEFAULT_RIGHT_WIDTH = 224
+const SPLIT_MIN_SIZE = 72
+const COLLAPSED_PANEL_WIDTH = 40
+const COLLAPSED_PANEL_HEIGHT = 28
+let splitSequence = 0
 
-function createDefaultLayout(panels: DockWorkspacePanel[], collapsedByDefault: DockZone[] = []): DockLayout {
-  const zones: DockLayout['zones'] = { left: [], center: [], right: [] }
-  panels.forEach(panel => zones[panel.defaultZone].push(panel.id))
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function createPanelNode(panelId: string): DockTreeNode {
+  return { kind: 'panel', panelId }
+}
+
+function createSplitNode(
+  first: DockTreeNode,
+  second: DockTreeNode,
+  axis: DockAxis,
+  ratio: number,
+  id = `dock-split-${Date.now().toString(36)}-${(++splitSequence).toString(36)}`,
+): DockSplitNode {
   return {
-    zones,
-    active: {
-      left: zones.left[0] || '',
-      center: zones.center[0] || '',
-      right: zones.right[0] || '',
-    },
-    collapsed: {
-      left: collapsedByDefault.includes('left'),
-      center: collapsedByDefault.includes('center'),
-      right: collapsedByDefault.includes('right'),
-    },
+    kind: 'split',
+    id,
+    axis,
+    ratio: Math.max(0.05, Math.min(0.95, ratio)),
+    first,
+    second,
+  }
+}
+
+function normalizeNode(
+  value: unknown,
+  allowedPanelIds: ReadonlySet<string>,
+  assignedPanelIds: Set<string>,
+  assignedSplitIds: Set<string>,
+): DockTreeNode | null {
+  if (!isRecord(value)) return null
+  if (
+    value.kind === 'panel' &&
+    typeof value.panelId === 'string' &&
+    allowedPanelIds.has(value.panelId) &&
+    !assignedPanelIds.has(value.panelId)
+  ) {
+    assignedPanelIds.add(value.panelId)
+    return createPanelNode(value.panelId)
+  }
+  if (
+    value.kind !== 'split' ||
+    (value.axis !== 'horizontal' && value.axis !== 'vertical')
+  ) {
+    return null
+  }
+
+  const first = normalizeNode(value.first, allowedPanelIds, assignedPanelIds, assignedSplitIds)
+  const second = normalizeNode(value.second, allowedPanelIds, assignedPanelIds, assignedSplitIds)
+  if (!first) return second
+  if (!second) return first
+  const ratio = typeof value.ratio === 'number' && Number.isFinite(value.ratio)
+    ? value.ratio
+    : 0.5
+  const id = typeof value.id === 'string' &&
+    value.id.length > 0 &&
+    !assignedSplitIds.has(value.id)
+    ? value.id
+    : undefined
+  const split = createSplitNode(first, second, value.axis, ratio, id)
+  assignedSplitIds.add(split.id)
+  return split
+}
+
+function appendMissingPanels(
+  root: DockTreeNode | null,
+  panels: DockWorkspacePanel[],
+  assignedPanelIds: ReadonlySet<string>,
+): DockTreeNode | null {
+  let nextRoot = root
+  panels.forEach(panel => {
+    if (assignedPanelIds.has(panel.id)) return
+    const leaf = createPanelNode(panel.id)
+    nextRoot = nextRoot
+      ? createSplitNode(nextRoot, leaf, 'horizontal', 0.8)
+      : leaf
+  })
+  return nextRoot
+}
+
+function normalizeRegisteredTree(
+  value: unknown,
+  panels: DockWorkspacePanel[],
+  fallback?: DockTreeNode | null,
+): DockTreeNode | null {
+  const allowedPanelIds = new Set(panels.map(panel => panel.id))
+  const assignedPanelIds = new Set<string>()
+  const assignedSplitIds = new Set<string>()
+  const root = normalizeNode(value, allowedPanelIds, assignedPanelIds, assignedSplitIds)
+  if (!root && fallback !== undefined) return fallback
+  return appendMissingPanels(root, panels, assignedPanelIds)
+}
+
+function createDefaultLayout(panels: DockWorkspacePanel[], defaultLayout: DockLayoutNode): DockLayout {
+  return {
+    version: 2,
+    root: normalizeRegisteredTree(defaultLayout, panels),
+    collapsedPanelIds: [],
+    activePanelId: panels[0]?.id || '',
+  }
+}
+
+function buildPanelChain(panelIds: string[], axis: DockAxis): DockTreeNode | null {
+  if (panelIds.length === 0) return null
+  let root = createPanelNode(panelIds[0])
+  for (let index = 1; index < panelIds.length; index += 1) {
+    root = createSplitNode(root, createPanelNode(panelIds[index]), axis, index / (index + 1))
+  }
+  return root
+}
+
+function migrateLegacyLayout(
+  saved: Record<string, unknown>,
+  panels: DockWorkspacePanel[],
+  defaultLayout: DockLayoutNode,
+): DockLayout {
+  const defaultState = createDefaultLayout(panels, defaultLayout)
+  const panelIds = new Set(panels.map(panel => panel.id))
+  const assigned = new Set<string>()
+  const savedZones = isRecord(saved.zones) ? saved.zones : {}
+  const zoneNames = ['left', 'center', 'right'] as const
+  const zoneWeights = { left: 1, center: 3, right: 1 }
+  const zonePanels: Record<(typeof zoneNames)[number], string[]> = {
+    left: [],
+    center: [],
+    right: [],
+  }
+
+  zoneNames.forEach(zone => {
+    const ids = savedZones[zone]
+    if (!Array.isArray(ids)) return
+    ids.forEach(id => {
+      if (typeof id === 'string' && panelIds.has(id) && !assigned.has(id)) {
+        zonePanels[zone].push(id)
+        assigned.add(id)
+      }
+    })
+  })
+
+  let root: DockTreeNode | null = null
+  let totalWeight = 0
+  zoneNames.forEach(zone => {
+    const group = buildPanelChain(zonePanels[zone], 'vertical')
+    if (!group) return
+    const weight = zoneWeights[zone]
+    root = root
+      ? createSplitNode(root, group, 'horizontal', totalWeight / (totalWeight + weight))
+      : group
+    totalWeight += weight
+  })
+  root = appendMissingPanels(root, panels, assigned)
+
+  const savedCollapsed = isRecord(saved.collapsed) ? saved.collapsed : {}
+  const collapsedPanelIds = zoneNames.flatMap(zone =>
+    savedCollapsed[zone] === true ? zonePanels[zone] : [],
+  )
+  const savedActive = isRecord(saved.active) ? saved.active : {}
+  const activePanelId = zoneNames
+    .map(zone => savedActive[zone])
+    .find((id): id is string => typeof id === 'string' && panelIds.has(id))
+
+  return {
+    version: 2,
+    root: root || defaultState.root,
+    collapsedPanelIds,
+    activePanelId: activePanelId || defaultState.activePanelId,
   }
 }
 
 function readLayout(
   storageKey: string,
   panels: DockWorkspacePanel[],
-  collapsedByDefault: DockZone[],
+  defaultLayout: DockLayoutNode,
 ): DockLayout {
-  const defaults = createDefaultLayout(panels, collapsedByDefault)
+  const defaults = createDefaultLayout(panels, defaultLayout)
   try {
     const parsed: unknown = JSON.parse(localStorage.getItem(storageKey) || 'null')
-    if (typeof parsed !== 'object' || parsed === null) return defaults
-    const saved = parsed as Partial<DockLayout>
-    const panelIds = new Set(panels.map(panel => panel.id))
-    const zones: DockLayout['zones'] = { left: [], center: [], right: [] }
-    const assigned = new Set<string>()
+    if (!isRecord(parsed)) return defaults
 
-    ZONES.forEach(zone => {
-      const savedIds = saved.zones?.[zone]
-      if (!Array.isArray(savedIds)) return
-      savedIds.forEach(id => {
-        if (typeof id === 'string' && panelIds.has(id) && !assigned.has(id)) {
-          zones[zone].push(id)
-          assigned.add(id)
-        }
-      })
-    })
-    panels.forEach(panel => {
-      if (!assigned.has(panel.id)) zones[panel.defaultZone].push(panel.id)
-    })
+    if ('root' in parsed && (parsed.version === undefined || parsed.version === 2)) {
+      const root = normalizeRegisteredTree(parsed.root, panels, defaults.root)
+      const panelIds = new Set(panels.map(panel => panel.id))
+      const collapsedPanelIds = Array.isArray(parsed.collapsedPanelIds)
+        ? parsed.collapsedPanelIds.filter(
+          (id): id is string => typeof id === 'string' && panelIds.has(id),
+        )
+        : []
+      const activePanelId = typeof parsed.activePanelId === 'string' && panelIds.has(parsed.activePanelId)
+        ? parsed.activePanelId
+        : defaults.activePanelId
+      return { version: 2, root: root || defaults.root, collapsedPanelIds, activePanelId }
+    }
 
-    const active: DockLayout['active'] = { left: '', center: '', right: '' }
-    ZONES.forEach(zone => {
-      const savedActive = saved.active?.[zone]
-      active[zone] = typeof savedActive === 'string' && zones[zone].includes(savedActive)
-        ? savedActive
-        : zones[zone][0] || ''
-    })
-    const collapsed: DockLayout['collapsed'] = { left: false, center: false, right: false }
-    ZONES.forEach(zone => {
-      collapsed[zone] = saved.collapsed?.[zone] === true
-    })
-    return { zones, active, collapsed }
+    if ('zones' in parsed) return migrateLegacyLayout(parsed, panels, defaultLayout)
+    return defaults
   } catch {
     return defaults
   }
 }
 
-interface DockPanelHeaderProps {
-  zone: DockZone
-  gridColumn: number
-  panelIds: string[]
-  panels: DockWorkspacePanel[]
-  activePanel?: DockWorkspacePanel
-  collapsed: boolean
-  onToggle: () => void
-  onSelectPanel: (panelId: string) => void
-  onMovePanel: (panelId: string, offset: number) => void
-  onDrop: (event: React.DragEvent<HTMLElement>, targetId?: string) => void
-  onReset: () => void
+function containsPanel(node: DockTreeNode | null, panelId: string): boolean {
+  if (!node) return false
+  if (node.kind === 'panel') return node.panelId === panelId
+  return containsPanel(node.first, panelId) || containsPanel(node.second, panelId)
 }
 
-function DockPanelHeader({
-  zone,
-  gridColumn,
-  panelIds,
-  panels,
-  activePanel,
+function removePanel(node: DockTreeNode | null, panelId: string): DockTreeNode | null {
+  if (!node) return null
+  if (node.kind === 'panel') return node.panelId === panelId ? null : node
+  const first = removePanel(node.first, panelId)
+  const second = removePanel(node.second, panelId)
+  if (!first) return second
+  if (!second) return first
+  if (first === node.first && second === node.second) return node
+  return { ...node, first, second }
+}
+
+function insertRelativeToPanel(
+  node: DockTreeNode,
+  targetPanelId: string,
+  movingPanelId: string,
+  axis: DockAxis,
+  position: 'before' | 'after',
+): DockTreeNode {
+  if (node.kind === 'panel') {
+    if (node.panelId !== targetPanelId) return node
+    const moving = createPanelNode(movingPanelId)
+    return position === 'before'
+      ? createSplitNode(moving, node, axis, 0.5)
+      : createSplitNode(node, moving, axis, 0.5)
+  }
+  if (containsPanel(node.first, targetPanelId)) {
+    return {
+      ...node,
+      first: insertRelativeToPanel(node.first, targetPanelId, movingPanelId, axis, position),
+    }
+  }
+  if (containsPanel(node.second, targetPanelId)) {
+    return {
+      ...node,
+      second: insertRelativeToPanel(node.second, targetPanelId, movingPanelId, axis, position),
+    }
+  }
+  return node
+}
+
+function lastPanelId(node: DockTreeNode): string {
+  return node.kind === 'panel' ? node.panelId : lastPanelId(node.second)
+}
+
+function updateSplitRatio(node: DockTreeNode | null, splitId: string, ratio: number): DockTreeNode | null {
+  if (!node || node.kind === 'panel') return node
+  if (node.id === splitId) return { ...node, ratio: Math.max(0.05, Math.min(0.95, ratio)) }
+  return {
+    ...node,
+    first: updateSplitRatio(node.first, splitId, ratio) || node.first,
+    second: updateSplitRatio(node.second, splitId, ratio) || node.second,
+  }
+}
+
+function isSubtreeCollapsed(node: DockTreeNode, collapsedPanelIds: ReadonlySet<string>): boolean {
+  if (node.kind === 'panel') return collapsedPanelIds.has(node.panelId)
+  return isSubtreeCollapsed(node.first, collapsedPanelIds) &&
+    isSubtreeCollapsed(node.second, collapsedPanelIds)
+}
+
+function isPanelDrag(event: React.DragEvent<HTMLElement>): boolean {
+  return Array.from(event.dataTransfer.types).includes('text/plain')
+}
+
+function allowPanelDrop(event: React.DragEvent<HTMLElement>) {
+  if (!isPanelDrag(event)) return
+  event.preventDefault()
+  event.dataTransfer.dropEffect = 'move'
+  const panel = event.currentTarget.closest('.dock-panel')
+  if (panel instanceof HTMLElement) {
+    const placement = getDropPlacement(event)
+    panel.dataset.dropPlacement = `${placement.axis}-${placement.position}`
+  }
+}
+
+interface DockPanelProps {
+  panel: DockWorkspacePanel
+  workspaceId: string
+  active: boolean
+  collapsed: boolean
+  collapsedAxis?: DockAxis
+  showReset: boolean
+  onActivate: (panelId: string) => void
+  onToggleCollapsed: (panelId: string) => void
+  onReset: () => void
+  onDrop: (
+    event: React.DragEvent<HTMLElement>,
+    targetPanelId: string,
+    axis: DockAxis,
+    position: 'before' | 'after',
+  ) => void
+}
+
+function getDropPlacement(
+  event: React.DragEvent<HTMLElement>,
+): { axis: DockAxis; position: 'before' | 'after' } {
+  const bounds = event.currentTarget.getBoundingClientRect()
+  const x = (event.clientX - bounds.left) / Math.max(bounds.width, 1)
+  const y = (event.clientY - bounds.top) / Math.max(bounds.height, 1)
+  if (x < 0.18) return { axis: 'horizontal', position: 'before' }
+  if (x > 0.82) return { axis: 'horizontal', position: 'after' }
+  if (y < 0.22) return { axis: 'vertical', position: 'before' }
+  return { axis: 'vertical', position: 'after' }
+}
+
+function CollapsedPanelHeaderContent({
+  icon: Icon,
+  title,
+}: Pick<DockWorkspacePanel, 'icon' | 'title'>) {
+  return (
+    <span className="dock-panel-rail-content" aria-hidden="true">
+      <Icon
+        size={DOCK_PANEL_ICON_SIZE}
+        className="dock-panel-rail-icon"
+      />
+      <span className="dock-panel-title-rail">{title}</span>
+    </span>
+  )
+}
+
+function DockPanel({
+  panel,
+  workspaceId,
+  active,
   collapsed,
-  onToggle,
-  onSelectPanel,
-  onMovePanel,
-  onDrop,
+  collapsedAxis,
+  showReset,
+  onActivate,
+  onToggleCollapsed,
   onReset,
-}: DockPanelHeaderProps) {
-  const zoneTitle = `${zone[0].toUpperCase()}${zone.slice(1)} dock`
-  const CollapseIcon = zone === 'right' ? ChevronRight : ChevronLeft
-  const activeHeaderStyle = activePanel
-    ? collapsed
-      ? 'border-studio-accent bg-studio-accent/5 text-studio-text hover:bg-studio-accent/10'
-      : 'border-studio-accent bg-studio-accent/20 text-studio-text shadow-sm hover:bg-studio-accent/30'
-    : 'bg-studio-header'
+  onDrop,
+}: DockPanelProps) {
+  const Icon = panel.icon
+  const headerId = `${workspaceId}-header-${panel.id}`
+  const contentId = `${workspaceId}-content-${panel.id}`
+  const dragEndedAt = useRef(0)
+  const activePanelStyle = active
+    ? 'border-studio-accent shadow-sm'
+    : 'border-studio-border'
+  const activeHeaderStyle = active
+    ? 'border-studio-accent bg-studio-accent/20 text-studio-text shadow-sm hover:bg-studio-accent/30'
+    : 'border-studio-border bg-studio-header text-studio-text hover:bg-studio-hover'
+  const compactCollapsed = collapsed && collapsedAxis === 'horizontal'
+  const minimumPanelSize = collapsedAxis === 'horizontal'
+    ? { minWidth: collapsed ? COLLAPSED_PANEL_WIDTH : SPLIT_MIN_SIZE }
+    : collapsedAxis === 'vertical'
+      ? { minHeight: collapsed ? COLLAPSED_PANEL_HEIGHT : SPLIT_MIN_SIZE }
+      : undefined
+
+  const handleDrop = (event: React.DragEvent<HTMLElement>) => {
+    if (!isPanelDrag(event)) return
+    const panelElement = event.currentTarget.closest('.dock-panel')
+    if (panelElement instanceof HTMLElement) delete panelElement.dataset.dropPlacement
+    const placement = getDropPlacement(event)
+    onDrop(event, panel.id, placement.axis, placement.position)
+  }
 
   return (
-    <div
-      role="group"
-      aria-label={activePanel ? `${activePanel.title} panel header` : `${zoneTitle} panels`}
-      aria-expanded={!collapsed}
-      aria-controls={activePanel ? `studio-panel-${activePanel.id}` : undefined}
-      title={activePanel
-        ? `${activePanel.title} — click anywhere in this header to ${collapsed ? 'expand' : 'collapse'}`
-        : `${collapsed ? 'Expand' : 'Collapse'} ${zoneTitle}`}
-      draggable={Boolean(activePanel)}
-      className={`dock-panel-header flex min-w-0 items-center border text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-studio-accent ${
-        activePanel ? `cursor-pointer ${activeHeaderStyle}` : `border-studio-border ${activeHeaderStyle}`
-      } ${collapsed ? 'dock-panel-header-collapsed flex-col' : ''}`}
-      data-collapsed={collapsed}
-      style={{
-        gridColumn,
-        gridRow: collapsed ? '1 / 3' : 1,
-        containerType: 'inline-size',
-        height: collapsed ? '100%' : undefined,
-        minHeight: 0,
-        overflowY: collapsed ? 'auto' : 'hidden',
-      }}
-      tabIndex={0}
-      onClick={onToggle}
-      onKeyDown={event => {
-        if (event.target !== event.currentTarget) return
-        if (event.altKey && event.key === 'ArrowLeft' && activePanel) {
-          event.preventDefault()
-          onMovePanel(activePanel.id, -1)
-        } else if (event.altKey && event.key === 'ArrowRight' && activePanel) {
-          event.preventDefault()
-          onMovePanel(activePanel.id, 1)
-        } else if (event.key === 'Enter' || event.key === ' ') {
-          event.preventDefault()
-          onToggle()
+    <section
+      role="region"
+      aria-labelledby={headerId}
+      className={`dock-panel flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-sm border bg-studio-panel text-studio-text ${activePanelStyle}`}
+      onPointerDownCapture={() => onActivate(panel.id)}
+      onFocusCapture={() => onActivate(panel.id)}
+      onDragOver={allowPanelDrop}
+      onDragLeave={event => {
+        if (
+          !(event.relatedTarget instanceof Node) ||
+          !event.currentTarget.contains(event.relatedTarget)
+        ) {
+          delete event.currentTarget.dataset.dropPlacement
         }
       }}
-      onDragStart={event => {
-        if (!activePanel) return
-        event.dataTransfer.effectAllowed = 'move'
-        event.dataTransfer.setData('text/plain', activePanel.id)
-      }}
-      onDragOver={event => event.preventDefault()}
-      onDrop={event => onDrop(event)}
+      onDrop={handleDrop}
+      style={minimumPanelSize}
     >
-      {panelIds.map(panelId => {
-        const panel = panels.find(item => item.id === panelId)
-        if (!panel) return null
-        const Icon = panel.icon
-        if (panel.id === activePanel?.id) {
-          return (
-            <React.Fragment key={panel.id}>
-              <Icon size={DOCK_PANEL_ICON_SIZE} className="dock-panel-icon shrink-0" aria-hidden="true" />
-              <div className="dock-panel-label min-w-0 flex-1 text-xs font-medium" title={panel.title}>
-                {panel.title}
-              </div>
-              <CollapseIcon
-                size={DOCK_PANEL_ICON_SIZE}
-                className={`dock-panel-collapse-icon shrink-0 transition-transform duration-200 ${collapsed ? 'rotate-180' : ''}`}
-                aria-hidden="true"
-              />
-            </React.Fragment>
-          )
-        }
-        return (
+      <div
+        id={headerId}
+        role="group"
+        aria-label={collapsed ? `Expand ${panel.title} panel` : `${panel.title} panel`}
+        aria-controls={contentId}
+        aria-expanded={!collapsed}
+        title={collapsed
+          ? `Click to expand ${panel.title}; drag to move`
+          : `Click to collapse ${panel.title}; drag to move`}
+        draggable
+        tabIndex={0}
+        onClick={() => {
+          if (Date.now() - dragEndedAt.current < 250) {
+            return
+          }
+          onToggleCollapsed(panel.id)
+        }}
+        onKeyDown={event => {
+          if (
+            event.target === event.currentTarget &&
+            (event.key === 'Enter' || event.key === ' ')
+          ) {
+            event.preventDefault()
+            onToggleCollapsed(panel.id)
+          }
+        }}
+        onDragStart={event => {
+          event.dataTransfer.effectAllowed = 'move'
+          event.dataTransfer.setData('text/plain', panel.id)
+        }}
+        onDragEnd={event => {
+          dragEndedAt.current = Date.now()
+          const panelElement = event.currentTarget.closest('.dock-panel')
+          if (panelElement instanceof HTMLElement) delete panelElement.dataset.dropPlacement
+        }}
+        onDragOver={allowPanelDrop}
+        onDrop={handleDrop}
+        className={`dock-panel-header flex min-w-0 shrink-0 items-center gap-2 border-b text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-studio-accent ${collapsed ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'} ${activeHeaderStyle} ${
+          compactCollapsed
+            ? 'dock-panel-header-rail h-full flex-col justify-start'
+            : collapsed && collapsedAxis === 'vertical'
+              ? 'h-7'
+              : 'h-8'
+        }`}
+        style={compactCollapsed
+          ? { height: '100%', paddingInline: 0, gap: 0 }
+          : { paddingInline: 'var(--spacing-sm)' }}
+      >
+        {!compactCollapsed && (
+          <GripVertical size={12} className="shrink-0 text-studio-text-dim" aria-hidden="true" />
+        )}
+        {compactCollapsed ? (
+          <CollapsedPanelHeaderContent icon={panel.icon} title={panel.title} />
+        ) : (
+          <>
+            <Icon
+              size={DOCK_PANEL_ICON_SIZE}
+              className="dock-panel-icon shrink-0"
+              aria-hidden="true"
+            />
+            <span className="dock-panel-title min-w-0 flex-1 truncate">{panel.title}</span>
+          </>
+        )}
+        {showReset && !compactCollapsed && (
           <button
-            key={panel.id}
             type="button"
-            aria-label={`Activate ${panel.title}`}
-            title={`${panel.title} — click to activate; drag to move; Alt+Arrow keys move between docks`}
-            draggable
-            onDragStart={event => {
-              event.stopPropagation()
-              event.dataTransfer.effectAllowed = 'move'
-              event.dataTransfer.setData('text/plain', panel.id)
-            }}
-            onDragOver={event => event.preventDefault()}
-            onDrop={event => onDrop(event, panel.id)}
+            aria-label="Reset panel layout"
+            title="Reset panel layout"
             onClick={event => {
               event.stopPropagation()
-              onSelectPanel(panel.id)
+              onReset()
             }}
-            onKeyDown={event => {
-              if (event.altKey && event.key === 'ArrowLeft') {
-                event.preventDefault()
-                onMovePanel(panel.id, -1)
-              } else if (event.altKey && event.key === 'ArrowRight') {
-                event.preventDefault()
-                onMovePanel(panel.id, 1)
-              }
-            }}
-            className="dock-panel-tab flex min-w-0 flex-none items-center rounded-sm text-studio-text-dim transition-colors hover:bg-studio-hover hover:text-studio-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-studio-accent"
-            style={{
-              width: collapsed ? '100%' : undefined,
-              maxWidth: collapsed ? COLLAPSED_DOCK_WIDTH : 144,
-            }}
+            className="shrink-0 rounded p-1 text-studio-text-dim hover:bg-studio-hover hover:text-studio-text"
           >
-            <Icon size={DOCK_PANEL_ICON_SIZE} className="dock-panel-icon shrink-0" aria-hidden="true" />
-            <span className="dock-panel-label text-xs font-medium" title={panel.title}>{panel.title}</span>
+            <RotateCcw size={DOCK_PANEL_ICON_SIZE} />
           </button>
-        )
-      })}
-      {zone === 'center' && !collapsed && (
-        <button
-          type="button"
-          onClick={event => {
-            event.stopPropagation()
-            onReset()
-          }}
-          className="shrink-0 rounded p-1 text-studio-text-dim hover:bg-studio-hover hover:text-studio-text"
-          aria-label="Reset panel layout"
-          title="Reset panel layout"
-        >
-          <RotateCcw size={DOCK_PANEL_ICON_SIZE} />
-        </button>
-      )}
-      {!activePanel && (
-        <>
-          {!collapsed && <div className="dock-panel-empty-label min-w-0 flex-1 px-2">Drop a panel here</div>}
-          {zone === 'right'
-            ? <ChevronRight size={DOCK_PANEL_ICON_SIZE} className={`shrink-0 transition-transform duration-200 ${collapsed ? 'rotate-180' : ''}`} aria-hidden="true" />
-            : <ChevronLeft size={DOCK_PANEL_ICON_SIZE} className={`shrink-0 transition-transform duration-200 ${collapsed ? 'rotate-180' : ''}`} aria-hidden="true" />}
-        </>
-      )}
-    </div>
+        )}
+      </div>
+      <div
+        id={contentId}
+        hidden={collapsed}
+        className="dock-panel-content flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+        style={collapsed ? { display: 'none' } : undefined}
+      >
+        {panel.content}
+      </div>
+    </section>
   )
 }
 
 export function DockWorkspace({
   panels,
+  defaultLayout,
   storageKey = DEFAULT_STORAGE_KEY,
-  collapsedByDefault = [],
-  minCenterWidth = 240,
 }: DockWorkspaceProps) {
-  const workspaceRef = useRef<HTMLDivElement>(null)
+  const workspaceId = React.useId().replace(/:/g, '')
+  const resizeCleanup = useRef<(() => void) | null>(null)
   const panelAttentionKeys = useRef(new Map<string, string | number>())
-  const [layout, setLayout] = useState(() => readLayout(storageKey, panels, collapsedByDefault))
-  const [workspaceWidth, setWorkspaceWidth] = useState(0)
-  const [leftWidth, resizeLeft] = usePersistentPanelWidth(
-    `${storageKey}:left-width`,
-    DEFAULT_LEFT_WIDTH,
-    80,
-    520,
-    320,
-  )
-  const [rightWidth, resizeRight] = usePersistentPanelWidth(
-    `${storageKey}:right-width`,
-    DEFAULT_RIGHT_WIDTH,
-    80,
-    520,
-    280,
-  )
+  const panelListRef = useRef(panels)
+  panelListRef.current = panels
+  const panelIdsKey = JSON.stringify(panels.map(panel => panel.id))
+  const [layout, setLayout] = useState(() => readLayout(storageKey, panels, defaultLayout))
 
   useEffect(() => {
     let panelToReveal: DockWorkspacePanel | undefined
@@ -302,32 +557,35 @@ export function DockWorkspace({
     const panelId = panelToReveal.id
 
     setLayout(current => {
-      const zone = ZONES.find(item => current.zones[item].includes(panelId))
-      if (!zone) return current
-      if (current.active[zone] === panelId && !current.collapsed[zone]) return current
+      if (!containsPanel(current.root, panelId)) return current
+      const collapsedPanelIds = current.collapsedPanelIds.filter(id => id !== panelId)
+      if (current.activePanelId === panelId && collapsedPanelIds.length === current.collapsedPanelIds.length) {
+        return current
+      }
       return {
         ...current,
-        active: { ...current.active, [zone]: panelId },
-        collapsed: { ...current.collapsed, [zone]: false },
+        activePanelId: panelId,
+        collapsedPanelIds,
       }
     })
   }, [panels])
 
   useEffect(() => {
-    const element = workspaceRef.current
-    if (!element) return
-
-    const measure = () => setWorkspaceWidth(Math.round(element.getBoundingClientRect().width))
-    measure()
-    if (typeof ResizeObserver === 'undefined') {
-      window.addEventListener('resize', measure)
-      return () => window.removeEventListener('resize', measure)
-    }
-
-    const observer = new ResizeObserver(measure)
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [])
+    const registeredPanels = panelListRef.current
+    const panelIds = new Set(registeredPanels.map(panel => panel.id))
+    setLayout(current => {
+      const assigned = new Set<string>()
+      const assignedSplitIds = new Set<string>()
+      const root = normalizeNode(current.root, panelIds, assigned, assignedSplitIds)
+      const nextRoot = appendMissingPanels(root, registeredPanels, assigned)
+      const collapsedPanelIds = current.collapsedPanelIds.filter(id => panelIds.has(id))
+      const activePanelId = current.activePanelId && panelIds.has(current.activePanelId)
+        ? current.activePanelId
+        : registeredPanels[0]?.id || ''
+      const next = { version: 2 as const, root: nextRoot, collapsedPanelIds, activePanelId }
+      return JSON.stringify(next) === JSON.stringify(current) ? current : next
+    })
+  }, [panelIdsKey])
 
   useEffect(() => {
     try {
@@ -337,184 +595,208 @@ export function DockWorkspace({
     }
   }, [layout, storageKey])
 
-  const movePanel = (panelId: string, targetZone: DockZone, targetId?: string) => {
-    setLayout(current => {
-      if (panelId === targetId) return current
-      const sourceZone = ZONES.find(zone => current.zones[zone].includes(panelId))
-      if (!sourceZone) return current
-      const zones = {
-        left: [...current.zones.left],
-        center: [...current.zones.center],
-        right: [...current.zones.right],
-      }
-      zones[sourceZone] = zones[sourceZone].filter(id => id !== panelId)
-      const destination = zones[targetZone]
-      const targetIndex = targetId ? destination.indexOf(targetId) : -1
-      destination.splice(targetIndex < 0 ? destination.length : targetIndex, 0, panelId)
+  useEffect(() => () => resizeCleanup.current?.(), [])
 
-      const active = { ...current.active }
-      active[targetZone] = panelId
-      if (active[sourceZone] === panelId) active[sourceZone] = zones[sourceZone][0] || ''
-      return {
-        ...current,
-        zones,
-        active,
-        collapsed: { ...current.collapsed, [targetZone]: false },
-      }
+  const activatePanel = (panelId: string) => {
+    setLayout(current => {
+      return current.activePanelId === panelId ? current : { ...current, activePanelId: panelId }
     })
   }
 
-  const handleDrop = (event: React.DragEvent<HTMLElement>, zone: DockZone, targetId?: string) => {
+  const handlePanelDrop = (
+    event: React.DragEvent<HTMLElement>,
+    targetPanelId: string,
+    axis: DockAxis,
+    position: 'before' | 'after',
+  ) => {
+    if (!isPanelDrag(event)) return
     event.preventDefault()
     event.stopPropagation()
-    const panelId = event.dataTransfer.getData('text/plain')
-    if (panelId) movePanel(panelId, zone, targetId)
-  }
-
-  const toggleCollapsed = (zone: DockZone) => {
-    setLayout(current => ({
-      ...current,
-      collapsed: { ...current.collapsed, [zone]: !current.collapsed[zone] },
-    }))
-  }
-
-  const handlePanelTabClick = (zone: DockZone, panelId: string) => {
+    const movingPanelId = event.dataTransfer.getData('text/plain')
+    if (!movingPanelId || movingPanelId === targetPanelId) return
     setLayout(current => {
-      const isActive = current.active[zone] === panelId
-      if (isActive && !current.collapsed[zone]) {
-        return {
-          ...current,
-          collapsed: { ...current.collapsed, [zone]: true },
-        }
+      if (!containsPanel(current.root, movingPanelId) || !containsPanel(current.root, targetPanelId)) {
+        return current
       }
+      const rootWithoutMovingPanel = removePanel(current.root, movingPanelId)
+      if (!rootWithoutMovingPanel || !containsPanel(rootWithoutMovingPanel, targetPanelId)) return current
+      const root = insertRelativeToPanel(
+        rootWithoutMovingPanel,
+        targetPanelId,
+        movingPanelId,
+        axis,
+        position,
+      )
       return {
         ...current,
-        active: { ...current.active, [zone]: panelId },
-        collapsed: { ...current.collapsed, [zone]: false },
+        root,
+        activePanelId: movingPanelId,
+        collapsedPanelIds: current.collapsedPanelIds.filter(
+          id => id !== movingPanelId && id !== targetPanelId,
+        ),
       }
     })
   }
 
-  const moveWithKeyboard = (panelId: string, zone: DockZone, offset: number) => {
-    const currentIndex = ZONES.indexOf(zone)
-    const targetZone = ZONES[currentIndex + offset]
-    if (targetZone) movePanel(panelId, targetZone)
+  const handleSplitDrop = (event: React.DragEvent<HTMLElement>, split: DockSplitNode) => {
+    if (!isPanelDrag(event)) return
+    handlePanelDrop(event, lastPanelId(split.first), split.axis, 'after')
   }
 
   const resetLayout = () => {
-    setLayout(createDefaultLayout(panels, collapsedByDefault))
-    resizeLeft(DEFAULT_LEFT_WIDTH)
-    resizeRight(DEFAULT_RIGHT_WIDTH)
+    setLayout(createDefaultLayout(panels, defaultLayout))
   }
-  const centerMinimum = layout.collapsed.center ? COLLAPSED_DOCK_WIDTH : minCenterWidth
-  const collapsedSideWidth =
-    (layout.collapsed.left ? COLLAPSED_DOCK_WIDTH : 0) +
-    (layout.collapsed.right ? COLLAPSED_DOCK_WIDTH : 0)
-  const openSideCount = Number(!layout.collapsed.left) + Number(!layout.collapsed.right)
-  const sideWidthLimit = openSideCount > 0
-    ? Math.max(0, (workspaceWidth - centerMinimum - collapsedSideWidth - 16) / openSideCount)
-    : 0
-  const leftTrack = layout.collapsed.left ? COLLAPSED_DOCK_WIDTH : Math.min(leftWidth, sideWidthLimit)
-  const rightTrack = layout.collapsed.right ? COLLAPSED_DOCK_WIDTH : Math.min(rightWidth, sideWidthLimit)
-  const resizeLimit = Math.min(520, sideWidthLimit)
-  const centerTrack = layout.collapsed.center ? `${COLLAPSED_DOCK_WIDTH}px` : 'minmax(0, 1fr)'
-  const gridTemplateColumns = `${leftTrack}px ${centerTrack} ${rightTrack}px`
 
-  const renderZoneHeader = (zone: DockZone, index: number) => {
-    const panelIds = layout.zones[zone]
-    const activePanel = panels.find(panel => panel.id === layout.active[zone])
+  const startResize = (
+    event: React.PointerEvent<HTMLDivElement>,
+    split: DockSplitNode,
+  ) => {
+    event.preventDefault()
+    resizeCleanup.current?.()
+    const container = event.currentTarget.parentElement
+    if (!container) return
+    const bounds = container.getBoundingClientRect()
+    const extent = split.axis === 'horizontal' ? bounds.width : bounds.height
+    if (extent <= SPLIT_MIN_SIZE * 2) return
+    const startCoordinate = split.axis === 'horizontal' ? event.clientX : event.clientY
+    const startRatio = split.ratio
+
+    const onPointerMove = (pointerEvent: PointerEvent) => {
+      const coordinate = split.axis === 'horizontal' ? pointerEvent.clientX : pointerEvent.clientY
+      const minRatio = Math.min(0.45, SPLIT_MIN_SIZE / extent)
+      const ratio = Math.max(minRatio, Math.min(1 - minRatio, startRatio + (coordinate - startCoordinate) / extent))
+      setLayout(current => ({
+        ...current,
+        root: updateSplitRatio(current.root, split.id, ratio),
+      }))
+    }
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onPointerMove)
+      window.removeEventListener('pointerup', cleanup)
+      window.removeEventListener('pointercancel', cleanup)
+      resizeCleanup.current = null
+    }
+    resizeCleanup.current = cleanup
+    window.addEventListener('pointermove', onPointerMove)
+    window.addEventListener('pointerup', cleanup, { once: true })
+    window.addEventListener('pointercancel', cleanup, { once: true })
+  }
+
+  const adjustSplit = (
+    splitId: string,
+    currentRatio: number,
+    direction: -1 | 1,
+  ) => {
+    const ratio = Math.max(0.05, Math.min(0.95, currentRatio + direction * 0.02))
+    setLayout(current => ({
+      ...current,
+      root: updateSplitRatio(current.root, splitId, ratio),
+    }))
+  }
+
+  const panelById = new Map(panels.map(panel => [panel.id, panel]))
+  const collapsedPanelIds = new Set(layout.collapsedPanelIds)
+
+  const renderNode = (node: DockTreeNode, parentAxis?: DockAxis): React.ReactNode => {
+    if (node.kind === 'panel') {
+      const panel = panelById.get(node.panelId)
+      if (!panel) return null
+      return (
+        <DockPanel
+          key={panel.id}
+          panel={panel}
+          workspaceId={workspaceId}
+          active={layout.activePanelId === panel.id}
+          collapsed={collapsedPanelIds.has(panel.id)}
+          collapsedAxis={parentAxis}
+          showReset={panels[0]?.id === panel.id}
+          onActivate={activatePanel}
+          onToggleCollapsed={panelId => {
+            setLayout(current => ({
+              ...current,
+              collapsedPanelIds: current.collapsedPanelIds.includes(panelId)
+                ? current.collapsedPanelIds.filter(id => id !== panelId)
+                : [...current.collapsedPanelIds, panelId],
+            }))
+          }}
+          onReset={resetLayout}
+          onDrop={handlePanelDrop}
+        />
+      )
+    }
+
+    const firstCollapsed = isSubtreeCollapsed(node.first, collapsedPanelIds)
+    const secondCollapsed = isSubtreeCollapsed(node.second, collapsedPanelIds)
+    const ratio = firstCollapsed && !secondCollapsed
+        ? 0.03
+      : secondCollapsed && !firstCollapsed
+        ? 0.97
+        : node.ratio
+    const horizontal = node.axis === 'horizontal'
+    const firstStyle = horizontal
+      ? firstCollapsed
+        ? { flex: `0 0 ${COLLAPSED_PANEL_WIDTH}px` }
+        : secondCollapsed
+          ? { flex: `1 1 0%` }
+          : { flex: `${ratio} 1 0%` }
+      : { flex: `${ratio} 1 0%` }
+    const secondStyle = horizontal
+      ? secondCollapsed
+        ? { flex: `0 0 ${COLLAPSED_PANEL_WIDTH}px` }
+        : firstCollapsed
+          ? { flex: `1 1 0%` }
+          : { flex: `${1 - ratio} 1 0%` }
+      : { flex: `${1 - ratio} 1 0%` }
     return (
-      <DockPanelHeader
-        key={`${zone}-header`}
-        zone={zone}
-        gridColumn={index + 1}
-        panelIds={panelIds}
-        panels={panels}
-        activePanel={activePanel}
-        collapsed={layout.collapsed[zone]}
-        onToggle={() => activePanel
-          ? handlePanelTabClick(zone, activePanel.id)
-          : toggleCollapsed(zone)}
-        onSelectPanel={panelId => handlePanelTabClick(zone, panelId)}
-        onMovePanel={(panelId, offset) => moveWithKeyboard(panelId, zone, offset)}
-        onDrop={(event, targetId) => handleDrop(event, zone, targetId)}
-        onReset={resetLayout}
-      />
+      <div
+        key={node.id}
+        className={`dock-split flex min-h-0 min-w-0 flex-1 ${horizontal ? 'flex-row' : 'flex-col'}`}
+      >
+        <div
+          className="dock-split-child flex min-h-0 min-w-0 overflow-hidden"
+          style={firstStyle}
+        >
+          {renderNode(node.first, node.axis)}
+        </div>
+        <div
+          role="separator"
+          aria-label="Resize panel split"
+          aria-orientation={horizontal ? 'vertical' : 'horizontal'}
+          aria-valuemin={5}
+          aria-valuemax={95}
+          aria-valuenow={Math.round(ratio * 100)}
+          tabIndex={0}
+          className={`dock-split-divider z-10 shrink-0 touch-none bg-studio-border transition-colors hover:bg-studio-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-studio-accent ${
+            horizontal ? 'w-[3px] cursor-col-resize' : 'h-[3px] cursor-row-resize'
+          }`}
+          onPointerDown={event => startResize(event, node)}
+          onKeyDown={event => {
+            const negativeKey = horizontal ? 'ArrowLeft' : 'ArrowUp'
+            const positiveKey = horizontal ? 'ArrowRight' : 'ArrowDown'
+            if (event.key === negativeKey || event.key === positiveKey) {
+              event.preventDefault()
+              adjustSplit(node.id, node.ratio, event.key === negativeKey ? -1 : 1)
+            }
+          }}
+          onDragOver={allowPanelDrop}
+          onDrop={event => handleSplitDrop(event, node)}
+        />
+        <div
+          className="dock-split-child flex min-h-0 min-w-0 overflow-hidden"
+          style={secondStyle}
+        >
+          {renderNode(node.second, node.axis)}
+        </div>
+      </div>
     )
   }
 
   return (
     <div
-      ref={workspaceRef}
-      className="relative grid min-h-0 min-w-0 flex-1 overflow-hidden bg-studio-background"
-      style={{
-        gridTemplateColumns,
-        gridTemplateRows: '32px minmax(0, 1fr)',
-        gap: 'var(--spacing-xs)',
-      }}
+      className="dock-workspace relative flex min-h-0 min-w-0 flex-1 gap-1 overflow-hidden bg-studio-background"
     >
-      {ZONES.map(renderZoneHeader)}
-      {panels.map(panel => {
-        const zone = ZONES.find(item => layout.zones[item].includes(panel.id)) || panel.defaultZone
-        const zoneIndex = ZONES.indexOf(zone)
-        const isVisible = layout.active[zone] === panel.id && !layout.collapsed[zone]
-        return (
-          <div
-            key={panel.id}
-            id={`studio-panel-${panel.id}`}
-            role="tabpanel"
-            aria-hidden={!isVisible}
-            className="dock-panel-content min-h-0 min-w-0 overflow-hidden rounded-sm border border-studio-border bg-studio-panel text-studio-text"
-            style={{
-              gridColumn: zoneIndex + 1,
-              gridRow: 2,
-              visibility: isVisible ? 'visible' : 'hidden',
-              pointerEvents: isVisible ? 'auto' : 'none',
-              zIndex: isVisible ? 1 : 0,
-            }}
-          >
-            {panel.content}
-          </div>
-        )
-      })}
-      {layout.zones.center.length === 0 && !layout.collapsed.center && (
-        <div
-          className="pointer-events-none absolute inset-0 z-0 flex items-center justify-center text-sm text-studio-text-dim"
-          style={{ gridColumn: 2, gridRow: 2 }}
-        >
-          <span>Drop a panel in this area</span>
-        </div>
-      )}
-      {!layout.collapsed.left && resizeLimit >= 80 && (
-        <div
-          className="pointer-events-none relative z-20"
-          style={{ gridColumn: 1, gridRow: '1 / 3' }}
-        >
-          <ResizableDivider
-            label="Resize left dock"
-            size={leftTrack}
-            minSize={80}
-            maxSize={resizeLimit}
-            side="right"
-            onResize={resizeLeft}
-          />
-        </div>
-      )}
-      {!layout.collapsed.right && resizeLimit >= 80 && (
-        <div
-          className="pointer-events-none relative z-20"
-          style={{ gridColumn: 3, gridRow: '1 / 3' }}
-        >
-          <ResizableDivider
-            label="Resize right dock"
-            size={rightTrack}
-            minSize={80}
-            maxSize={resizeLimit}
-            side="left"
-            onResize={resizeRight}
-          />
-        </div>
-      )}
+      {layout.root ? renderNode(layout.root) : null}
     </div>
   )
 }

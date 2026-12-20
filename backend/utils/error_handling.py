@@ -1,11 +1,11 @@
 import logging
-import traceback
 import time
 from typing import Any, Dict, Optional
 from fastapi import Request, status
 from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
 from pydantic import ValidationError
+from utils.monitoring import get_request_id
 
 logger = logging.getLogger("studio.backend.error_handling")
 
@@ -27,16 +27,26 @@ async def custom_exception_handler(request: Request, exc: Exception):
     error_category = categorize_error(exc)
     error_code = get_error_code(exc)
     error_message = get_error_message(exc)
+    request_id = get_request_id(request)
     
-    log_error(exc, request=request, category=error_category, status_code=error_code)
+    log_error(
+        exc,
+        request=request,
+        category=error_category,
+        status_code=error_code,
+        request_id=request_id,
+    )
     
-    return create_error_response(
+    response = create_error_response(
         error_code=error_code,
         error_type=type(exc).__name__,
         error_message=error_message,
         request=request,
-        category=error_category
+        category=error_category,
+        request_id=request_id,
     )
+    response.headers["X-Request-ID"] = request_id
+    return response
 
 def categorize_error(exc: Exception) -> str:
     if isinstance(exc, (RequestValidationError, ValidationError)):
@@ -55,29 +65,22 @@ def categorize_error(exc: Exception) -> str:
         return ErrorCategory.SERVER_ERROR
 
 def log_error(exc: Exception, request: Optional[Request] = None,
-             category: Optional[str] = None, status_code: Optional[int] = None):
+             category: Optional[str] = None, status_code: Optional[int] = None,
+             request_id: Optional[str] = None):
     error_category = category or categorize_error(exc)
     error_type = type(exc).__name__
     
     error_tracker.record_error(error_type, error_category)
-    
-    log_data = {
-        "error_type": error_type,
-        "error_message": str(exc),
-        "category": error_category,
-        "status_code": status_code or get_error_code(exc)
-    }
-    
-    if request:
-        log_data["request_path"] = request.url.path
-        log_data["request_method"] = request.method
-        log_data["client_host"] = request.client.host if request.client else None
-    
-    log_data["traceback"] = traceback.format_exc()
-    
+
+    request_context = f"{request.method} {request.url.path}" if request else "unknown request"
     logger.error(
-        f"Error occurred | {error_category.upper()} | "
-        f"{error_type} | {str(exc)}"
+        "Unhandled request failure [%s] %s | %s | %s | status=%s",
+        request_id or "unassigned",
+        request_context,
+        error_category.upper(),
+        error_type,
+        status_code or get_error_code(exc),
+        exc_info=(type(exc), exc, exc.__traceback__),
     )
 
 def create_error_response(
@@ -85,7 +88,8 @@ def create_error_response(
     error_type: str,
     error_message: str,
     request: Request,
-    category: str
+    category: str,
+    request_id: str,
 ) -> JSONResponse:
     return JSONResponse(
         status_code=error_code,
@@ -96,7 +100,8 @@ def create_error_response(
                 "message": error_message,
                 "path": request.url.path,
                 "method": request.method,
-                "category": category
+                "category": category,
+                "request_id": request_id,
             }
         }
     )
@@ -124,6 +129,9 @@ def get_error_code(exc: Exception) -> int:
     return status.HTTP_500_INTERNAL_SERVER_ERROR
 
 def get_error_message(exc: Exception) -> str:
+    if get_error_code(exc) >= status.HTTP_500_INTERNAL_SERVER_ERROR:
+        return "The server could not complete this request."
+
     error_messages = {
         FileNotFoundError: "Resource not found",
         PermissionError: "Permission denied",
@@ -142,10 +150,7 @@ def get_error_message(exc: Exception) -> str:
         OSError: "System error occurred",
     }
 
-    return error_messages.get(
-        type(exc).__name__,
-        f"{type(exc).__name__} occurred: {str(exc)}"
-    )
+    return error_messages.get(type(exc).__name__, "The request could not be completed.")
 
 class ErrorLoggerMiddleware:
     async def __call__(self, request: Request, call_next) -> Any:

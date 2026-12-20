@@ -53,6 +53,75 @@ async def test_diffusers_provider_uses_typed_request():
     assert result.seed == 7
 
 
+def test_comfy_maps_requested_dimensions_to_existing_workflow_inputs():
+    request = GenerationProviderRequest(
+        operation="generate_image",
+        prompt="exact slot",
+        seed=7,
+        config={
+            "width": 512,
+            "height": 256,
+            "workflow_graph": {
+                "1": {"inputs": {"width": 1024, "height": 1024}},
+            },
+            "input_mapping": {
+                "prompt": "1.text",
+                "width": "1.width",
+                "height": "1.height",
+            },
+        },
+    )
+
+    workflow = ComfyImageProvider._build_workflow(request, None)
+
+    assert workflow["1"]["inputs"]["width"] == 512
+    assert workflow["1"]["inputs"]["height"] == 256
+
+
+def test_comfy_rejects_requested_dimensions_without_workflow_mappings():
+    request = GenerationProviderRequest(
+        operation="generate_image",
+        prompt="exact slot",
+        seed=7,
+        config={
+            "width": 512,
+            "height": 256,
+            "workflow_graph": {"1": {"inputs": {"text": ""}}},
+            "input_mapping": {"prompt": "1.text"},
+        },
+    )
+
+    with pytest.raises(
+        GenerationProviderError,
+        match="must map requested width",
+    ) as error:
+        ComfyImageProvider._build_workflow(request, None)
+
+    assert error.value.code == "unsupported_generation_dimensions"
+
+
+def test_comfy_rejects_invalid_requested_dimensions():
+    request = GenerationProviderRequest(
+        operation="generate_image",
+        prompt="exact slot",
+        seed=7,
+        config={
+            "width": 510,
+            "height": 256,
+            "workflow_graph": {"1": {"inputs": {"width": 1024, "height": 1024}}},
+            "input_mapping": {"width": "1.width", "height": "1.height"},
+        },
+    )
+
+    with pytest.raises(
+        GenerationProviderError,
+        match="divisible by 8",
+    ) as error:
+        ComfyImageProvider._build_workflow(request, None)
+
+    assert error.value.code == "invalid_generation_dimensions"
+
+
 class FakeWorkflow:
     def __init__(self, graph):
         self.graph = graph

@@ -1,16 +1,22 @@
 import { Image } from 'lucide-react'
 import type { StudioExtension } from '../../core/extensions/registry'
 import { ArtControls } from './ArtControls'
-import { AiToolAssistant } from './AiToolAssistant'
 import ImageEditor from './ImageEditor'
+import en from './locales/en.json'
+import es from './locales/es.json'
+import fr from './locales/fr.json'
 
 export const artExtension: StudioExtension = {
   id: 'art',
   name: 'Art Studio',
+  localization: {
+    namespace: 'imageEditor',
+    nameKey: 'navigationLabel',
+    resources: { en, es, fr },
+  },
   icon: Image,
   primaryView: ImageEditor,
   sidebarControls: ArtControls,
-  activityPanel: AiToolAssistant,
   stateKey: 'image',
   initialState: {
     steps: 20,

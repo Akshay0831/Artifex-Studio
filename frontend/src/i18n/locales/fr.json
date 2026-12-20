@@ -6,11 +6,8 @@
     "error": "Une erreur s'est produite",
     "retry": "Réessayer"
   },
-  
   "navigation": {
     "home": "Accueil",
-    "imageEditor": "Éditeur d'Images",
-    "audioMixer": "Mélangeur Audio",
     "chat": "Chat",
     "settings": "Paramètres",
     "help": "Aide",
@@ -19,101 +16,6 @@
     "newProject": "Nouveau Projet",
     "openProject": "Ouvrir Projet"
   },
-  
-  "imageEditor": {
-    "title": "Éditeur d'Images",
-    "tools": {
-      "brush": "Pinceau",
-      "eraser": "Gomme",
-      "fill": "Remplir",
-      "crop": "Rogner",
-      "transform": "Transformer",
-      "select": "Sélectionner"
-    },
-    "layers": {
-      "title": "Couches",
-      "add": "Ajouter Couche",
-      "delete": "Supprimer Couche",
-      "duplicate": "Dupliquer Couche",
-      "moveUp": "Déplacer vers le Haut",
-      "moveDown": "Déplacer vers le Bas",
-      "visibility": "Basculer Visibilité",
-      "opacity": "Opacité",
-      "merge": "Fusionner Couches",
-      "select": "Sélectionner",
-      "selectMultiple": "Sélectionner Multiples",
-      "noLayers": "Aucune Couche",
-      "stroke": "Trace",
-      "layer": "Couche",
-      "image": "Image"
-    },
-    "generation": {
-      "title": "Génération IA",
-      "prompt": "Prompt",
-      "generate": "Générer",
-      "cancel": "Annuler",
-      "regenerate": "Régénérer",
-      "style": "Style",
-      "quality": "Qualité",
-      "size": "Taille"
-    },
-    "export": {
-      "title": "Exporter Image",
-      "format": "Format",
-      "png": "PNG",
-      "jpeg": "JPEG",
-      "gif": "GIF",
-      "svg": "SVG",
-      "webp": "WebP",
-      "quality": "Qualité",
-      "scale": "Échelle",
-      "background": "Arrière-plan",
-      "transparent": "Transparent",
-      "white": "Blanc",
-      "black": "Noir",
-      "custom": "Personnalisé",
-      "download": "Télécharger",
-      "preview": "Aperçu"
-    }
-  },
-  
-  "audioMixer": {
-    "title": "Mélangeur Audio",
-    "tracks": {
-      "add": "Ajouter Piste",
-      "delete": "Supprimer Piste",
-      "mute": "Sourdine",
-      "solo": "Solo",
-      "volume": "Volume",
-      "pan": "Balance",
-      "effects": "Effets"
-    },
-    "generation": {
-      "title": "Génération Audio IA",
-      "style": "Style",
-      "mood": "Humeur",
-      "tempo": "Tempo",
-      "key": "Tonalité",
-      "genre": "Genre",
-      "generate": "Générer",
-      "cancel": "Annuler",
-      "regenerate": "Régénérer"
-    },
-    "export": {
-      "title": "Exporter Audio",
-      "format": "Format",
-      "mp3": "MP3",
-      "wav": "WAV",
-      "flac": "FLAC",
-      "aac": "AAC",
-      "quality": "Qualité",
-      "bitrate": "Débit",
-      "sampleRate": "Taux d'Échantillonnage",
-      "download": "Télécharger",
-      "preview": "Aperçu"
-    }
-  },
-  
   "chat": {
     "title": "Assistant IA",
     "placeholder": "Demandez-moi n'importe quoi sur votre projet...",
@@ -124,7 +26,6 @@
     "copy": "Copier",
     "export": "Exporter"
   },
-  
   "monitoring": {
     "title": "Monitorage Système",
     "gpu": "GPU",
@@ -137,7 +38,6 @@
     "warning": "Avertissement",
     "critical": "Critique"
   },
-  
   "settings": {
     "title": "Paramètres",
     "general": "Général",
@@ -157,7 +57,6 @@
     "save": "Enregistrer",
     "cancel": "Annuler"
   },
-  
   "keyboard": {
     "shortcuts": "Raccourcis Clavier",
     "help": "Aide",
@@ -169,7 +68,6 @@
     "zoomOut": "Dézoomer",
     "fitToScreen": "Adapter à l'Écran"
   },
-  
   "messages": {
     "success": "Succès",
     "error": "Erreur",
@@ -190,7 +88,6 @@
     "uploaded": "Téléversé avec succès",
     "downloaded": "Téléchargé avec succès"
   },
-  
   "errors": {
     "network": "Erreur réseau",
     "gpu": "GPU non disponible",
@@ -202,7 +99,6 @@
     "timeout": "Délai dépassé",
     "unknown": "Erreur inconnue"
   },
-  
   "common": {
     "actions": {
       "add": "Ajouter",
@@ -226,21 +122,18 @@
       "undo": "Annuler",
       "redo": "Rétablir"
     },
-    
     "size": {
       "small": "Petit",
       "medium": "Moyen",
       "large": "Grand",
       "xlarge": "Très Grand"
     },
-    
     "quality": {
       "low": "Faible",
       "medium": "Moyen",
       "high": "Élevé",
       "ultra": "Ultra"
     },
-    
     "time": {
       "second": "Seconde",
       "seconds": "Secondes",
@@ -251,16 +144,14 @@
       "day": "Jour",
       "days": "Jours"
     },
-    
     "format": {
       "date": "DD/MM/AAAA",
       "time": "HH:MM:SS",
       "datetime": "DD/MM/AAAA HH:MM:SS"
     }
   },
-  
   "production": {
-    "dashboard": "Tableau de Bord de Production",
+    "title": "Tableau de Bord de Production",
     "lastUpdated": "Dernière Mise à Jour",
     "refresh": "Actualiser",
     "systemHealth": "État du Système",

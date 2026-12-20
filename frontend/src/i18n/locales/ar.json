@@ -8,8 +8,6 @@
   },
   "navigation": {
     "home": "الرئيسية",
-    "imageEditor": "محرر الصور",
-    "audioMixer": "مزج الصوت",
     "chat": "دردشة",
     "settings": "الإعدادات",
     "help": "مساعدة",
@@ -26,9 +24,8 @@
       "cancel": "إلغاء"
     }
   },
-  
   "production": {
-    "dashboard": "لوحة التحكم الإنتاجية",
+    "title": "لوحة التحكم الإنتاجية",
     "lastUpdated": "آخر تحديث",
     "refresh": "تحديث",
     "systemHealth": "صحة النظام",

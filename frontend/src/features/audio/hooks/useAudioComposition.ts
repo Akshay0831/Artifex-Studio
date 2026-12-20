@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useStudioStore } from '../../../core/useStudioStore';
+import { ApiErrorHandler } from '../../../utils/apiErrorHandler';
 
 export const useAudioComposition = () => {
   const { sendMessage, lastMessage, featureMaps, yExperimental } = useStudioStore();
@@ -50,11 +51,11 @@ export const useAudioComposition = () => {
     } else if (lastMessage.type === 'error' && lastMessage.operation === 'regenerate_audio') {
       setIsComposing(false);
       setComposingLayerIndex(null);
-      setCompositionError(
+      setCompositionError(ApiErrorHandler.handleError(
         typeof lastMessage.message === 'string'
-          ? lastMessage.message
-          : 'Audio composition failed. Please try again.'
-      );
+          ? { message: lastMessage.message, request_id: lastMessage.request_id }
+          : new Error('Audio composition failed. Please try again.'),
+      ));
     }
   }, [lastMessage, yExperimental, yAudio]);
 
@@ -86,9 +87,7 @@ export const useAudioComposition = () => {
     } catch (error) {
       setIsComposing(false);
       setComposingLayerIndex(null);
-      setCompositionError(
-        error instanceof Error ? error.message : 'Could not start audio composition.',
-      );
+      setCompositionError(ApiErrorHandler.handleError(error));
     }
   }, [sendMessage, yAudio]);
 

@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
-import axios from 'axios';
 import { FolderPlus, Image as ImageIcon, Music, Palette, Trash2, Upload } from 'lucide-react';
 import { projectsApi } from '../../services/api';
 import { ThemedAlert } from '../../components/ui/themed/ThemedAlert';
+import { MaterialButton } from '../../components/common/MaterialButton';
 import { ACTIVE_PROJECT_KEY } from '../../core/projectState';
+import { ApiErrorHandler } from '../../utils/apiErrorHandler';
 import type {
   AssetCandidateRecord,
   AssetPipelineProjectState,
@@ -19,17 +20,7 @@ interface ProjectReferenceLibraryProps {
   onExtractImagePalette?: (reference: ProjectReference) => Promise<number>;
 }
 
-const getErrorMessage = (error: unknown) => {
-  if (axios.isAxiosError(error)) {
-    const detail = error.response?.data?.detail;
-    if (typeof detail === 'string') return detail;
-    if (detail && typeof detail === 'object' && 'message' in detail) {
-      const message = detail.message;
-      if (typeof message === 'string') return message;
-    }
-  }
-  return error instanceof Error ? error.message : 'An unexpected error occurred.';
-};
+const getErrorMessage = (error: unknown) => ApiErrorHandler.handleError(error);
 
 const isImageFile = (file: File) =>
   file.type.startsWith('image/') || /\.(png|jpe?g|webp)$/i.test(file.name);
@@ -113,6 +104,8 @@ export const ProjectReferenceLibrary: React.FC<ProjectReferenceLibraryProps> = (
   );
   const initialSelectedProjectId = useRef(selectedProjectId);
   const [isLoadingProjects, setIsLoadingProjects] = useState(true);
+  const [projectListRetryCount, setProjectListRetryCount] = useState(0);
+  const [projectsLoadError, setProjectsLoadError] = useState<string | null>(null);
   const [isLoadingReferences, setIsLoadingReferences] = useState(false);
   const [isLoadingReview, setIsLoadingReview] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
@@ -132,6 +125,7 @@ export const ProjectReferenceLibrary: React.FC<ProjectReferenceLibraryProps> = (
       .then(({ projects: loadedProjects }) => {
         if (!active) return;
         setProjects(loadedProjects);
+        setProjectsLoadError(null);
         const preferredProjectId = initialSelectedProjectId.current;
         const nextProjectId =
           preferredProjectId && loadedProjects.some(project => project.id === preferredProjectId)
@@ -147,7 +141,7 @@ export const ProjectReferenceLibrary: React.FC<ProjectReferenceLibraryProps> = (
         }
       })
       .catch(error => {
-        if (active) setStatus(`Could not load projects: ${getErrorMessage(error)}`, 'error');
+        if (active) setProjectsLoadError(getErrorMessage(error));
       })
       .finally(() => {
         if (active) setIsLoadingProjects(false);
@@ -156,7 +150,12 @@ export const ProjectReferenceLibrary: React.FC<ProjectReferenceLibraryProps> = (
     return () => {
       active = false;
     };
-  }, [onProjectChange]);
+  }, [onProjectChange, projectListRetryCount]);
+
+  const retryProjectList = () => {
+    setIsLoadingProjects(true);
+    setProjectListRetryCount(count => count + 1);
+  };
 
   useEffect(() => {
     const project = projects.find(item => item.id === selectedProjectId);
@@ -944,6 +943,22 @@ export const ProjectReferenceLibrary: React.FC<ProjectReferenceLibraryProps> = (
         </>
       )}
 
+      {projectsLoadError && (
+        <ThemedAlert variant="destructive" className="break-words p-2 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>Could not load projects: {projectsLoadError}</span>
+            <MaterialButton
+              size="xs"
+              variant="outline"
+              disabled={isLoadingProjects}
+              loading={isLoadingProjects}
+              onClick={retryProjectList}
+            >
+              Retry
+            </MaterialButton>
+          </div>
+        </ThemedAlert>
+      )}
       {status?.tone === 'error'
         ? <ThemedAlert variant="destructive" className="break-words p-2 text-xs">{status.message}</ThemedAlert>
         : status && (

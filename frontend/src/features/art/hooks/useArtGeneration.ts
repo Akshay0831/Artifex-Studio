@@ -1,9 +1,12 @@
 import { useState, useCallback, useEffect } from 'react';
 import { useStudioStore } from '../../../core/useStudioStore';
 import type { ImagePaletteSettings } from '../../../types/api';
+import { ApiErrorHandler } from '../../../utils/apiErrorHandler';
+import { type CanvasBounds, isCanvasBounds } from '../canvasBounds';
 
 export const useArtGeneration = () => {
-  const { sendMessage, lastMessage, yPrompt } = useStudioStore();
+  const { sendMessage, lastMessage, yPrompt, featureMaps } = useStudioStore();
+  const yImage = featureMaps.image;
   const [isGenerating, setIsGenerating] = useState(false);
   const [variations, setVariations] = useState<string[]>([]);
   const [numVariations, setNumVariations] = useState(4);
@@ -14,6 +17,23 @@ export const useArtGeneration = () => {
 
   const [progress, setProgress] = useState(0);
   const [generationError, setGenerationError] = useState<string | null>(null);
+  const [generationBounds, setGenerationBounds] = useState<CanvasBounds | null>(null);
+
+  useEffect(() => {
+    if (!yImage) {
+      setGenerationBounds(null);
+      return;
+    }
+
+    const updateBounds = () => {
+      const bounds = yImage.get('generationBounds');
+      setGenerationBounds(isCanvasBounds(bounds) ? { ...bounds } : null);
+    };
+
+    yImage.observe(updateBounds);
+    updateBounds();
+    return () => yImage.unobserve(updateBounds);
+  }, [yImage]);
 
   useEffect(() => {
     if (!yPrompt) return;
@@ -38,6 +58,20 @@ export const useArtGeneration = () => {
     palette: ImagePaletteSettings,
     worktree: string = 'main',
   ) => {
+    if (generationBounds && (
+      generationBounds.width < 64 ||
+      generationBounds.height < 64 ||
+      generationBounds.width > 2048 ||
+      generationBounds.height > 2048 ||
+      generationBounds.width % 8 !== 0 ||
+      generationBounds.height % 8 !== 0
+    )) {
+      setGenerationError(
+        'Selected layer bounds must be 64–2048 pixels per side and divisible by 8 for generation.',
+      );
+      return;
+    }
+
     setIsGenerating(true);
     setProgress(0);
     setGenerationError(null);
@@ -62,6 +96,11 @@ export const useArtGeneration = () => {
       });
     }
     config.palette = palette;
+    if (generationBounds) {
+      config.width = generationBounds.width;
+      config.height = generationBounds.height;
+      config.size = `${generationBounds.width}x${generationBounds.height}`;
+    }
 
     try {
       sendMessage({
@@ -75,11 +114,9 @@ export const useArtGeneration = () => {
     } catch (error) {
       setIsGenerating(false);
       setProgress(0);
-      setGenerationError(
-        error instanceof Error ? error.message : 'Could not start image generation.',
-      );
+      setGenerationError(ApiErrorHandler.handleError(error));
     }
-  }, [sendMessage, model, yPrompt]);
+  }, [sendMessage, model, yPrompt, generationBounds]);
 
   // Update variations and progress when chunks or complete results arrive
   useEffect(() => {
@@ -115,11 +152,11 @@ export const useArtGeneration = () => {
     } else if (lastMessage.type === 'error' && lastMessage.operation === 'generate_image') {
       setIsGenerating(false);
       setProgress(0);
-      setGenerationError(
+      setGenerationError(ApiErrorHandler.handleError(
         typeof lastMessage.message === 'string'
-          ? lastMessage.message
-          : 'Image generation failed.',
-      );
+          ? { message: lastMessage.message, request_id: lastMessage.request_id }
+          : new Error('Image generation failed.'),
+      ));
     }
   }, [lastMessage, variations, numVariations]);
 
@@ -141,5 +178,6 @@ export const useArtGeneration = () => {
     setNumVariations,
     model,
     providerId,
+    generationBounds,
   };
 };

@@ -39,7 +39,11 @@ def test_audio_compose_endpoint_returns_service_unavailable(monkeypatch):
     response = client.post("/api/audio/compose", json={})
 
     assert response.status_code == 503
-    assert response.json()["detail"] == "No audio backend configured."
+    error = response.json()["error"]
+    assert error["type"] == "internal_error"
+    assert error["message"] == "The server could not complete this request."
+    assert error["request_id"] == response.headers["X-Request-ID"]
+    assert "No audio backend configured." not in response.text
 
 
 @pytest.mark.asyncio

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { forwardRef, useEffect, useState } from 'react';
 import * as Y from 'yjs';
 
 interface StudioControlProps {
@@ -7,6 +7,19 @@ interface StudioControlProps {
   stateKey: string;
   className?: string;
 }
+
+export const StudioNativeSelect = forwardRef<
+  HTMLSelectElement,
+  React.SelectHTMLAttributes<HTMLSelectElement>
+>(({ className, ...props }, ref) => (
+  <select
+    ref={ref}
+    {...props}
+    className={`studio-native-select min-w-0 text-studio-text ${className || ''}`.trim()}
+  />
+));
+
+StudioNativeSelect.displayName = 'StudioNativeSelect';
 
 export const StudioToggle: React.FC<StudioControlProps> = ({ label, yMap, stateKey, className }) => {
   const [enabled, setEnabled] = useState(false);

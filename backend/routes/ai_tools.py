@@ -44,22 +44,6 @@ class ToolCallResponse(BaseModel):
 
 MANIFEST_TOOLS: List[ToolDefinition] = [
     ToolDefinition(
-        name="image.inpaint",
-        extension_id="art",
-        description="Fills a designated mask area on the current image canvas using diffusion guidance.",
-        parameters={
-            "type": "object",
-            "properties": {
-                "prompt": {"type": "string", "description": "Text guidance for generated content"},
-                "base_image": {"type": "string", "description": "Base image encoded as base64 PNG"},
-                "mask_image": {"type": "string", "description": "Binary mask image encoded as base64 PNG"},
-                "seed": {"type": "integer", "default": 42}
-            },
-            "required": ["prompt", "base_image", "mask_image"]
-        },
-        requires_review=True
-    ),
-    ToolDefinition(
         name="image.generate",
         extension_id="art",
         description="Generates a new image or sprite from text prompt.",
@@ -71,38 +55,6 @@ MANIFEST_TOOLS: List[ToolDefinition] = [
                 "steps": {"type": "integer", "default": 20}
             },
             "required": ["prompt"]
-        },
-        requires_review=True
-    ),
-    ToolDefinition(
-        name="audio.compose",
-        extension_id="audio",
-        description="Generates multi-track music sequence and audio stems conforming to BPM, key, and mood.",
-        parameters={
-            "type": "object",
-            "properties": {
-                "bpm": {"type": "integer", "default": 120},
-                "key": {"type": "string", "default": "C"},
-                "scale": {"type": "string", "default": "Major"},
-                "mood": {"type": "string", "default": "Neutral"}
-            }
-        },
-        requires_review=True
-    ),
-    ToolDefinition(
-        name="audio.reconstruct",
-        extension_id="audio",
-        description="Reconstructs or generates full song arrangements (Intro, Verse, Chorus, Outro) across all layer stems from prompt instructions.",
-        parameters={
-            "type": "object",
-            "properties": {
-                "description": {"type": "string", "description": "Musical description of the song genre, instruments, and structure"},
-                "bpm": {"type": "integer", "default": 120},
-                "key": {"type": "string", "default": "D"},
-                "scale": {"type": "string", "default": "Minor"},
-                "style": {"type": "string", "default": "synthwave"}
-            },
-            "required": ["description"]
         },
         requires_review=True
     )
@@ -117,7 +69,7 @@ async def get_tool_manifest() -> ToolManifestResponse:
 
 @router.post("/call", response_model=ToolCallResponse)
 async def execute_tool_call(request: ToolCallRequest) -> ToolCallResponse:
-    """Executes a tool call requested by an external or integrated AI agent."""
+    """Executes a tool call requested by an external AI agent."""
     try:
         if request.tool_name == "image.inpaint":
             args = request.arguments

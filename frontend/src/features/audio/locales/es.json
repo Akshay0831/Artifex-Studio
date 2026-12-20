@@ -1,0 +1,37 @@
+{
+  "title": "Mezclador de Audio",
+  "tracks": {
+    "add": "Agregar Pista",
+    "delete": "Eliminar Pista",
+    "mute": "Silenciar",
+    "solo": "Solo",
+    "volume": "Volumen",
+    "pan": "Panorama",
+    "effects": "Efectos"
+  },
+  "generation": {
+    "title": "Generación de Audio con IA",
+    "style": "Estilo",
+    "mood": "Ánimo",
+    "tempo": "Tempo",
+    "key": "Tonalidad",
+    "genre": "Género",
+    "generate": "Generar",
+    "cancel": "Cancelar",
+    "regenerate": "Regenerar"
+  },
+  "export": {
+    "title": "Exportar Audio",
+    "format": "Formato",
+    "mp3": "MP3",
+    "wav": "WAV",
+    "flac": "FLAC",
+    "aac": "AAC",
+    "quality": "Calidad",
+    "bitrate": "Tasa de Bits",
+    "sampleRate": "Frecuencia de Muestreo",
+    "download": "Descargar",
+    "preview": "Vista Previa"
+  },
+  "navigationLabel": "Mezclador de Audio"
+}

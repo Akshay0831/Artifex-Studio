@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Canvas, PencilBrush, FabricImage, Rect } from 'fabric';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Canvas, PencilBrush, FabricImage, Point, Rect } from 'fabric';
 import {
   Download,
   Undo2,
@@ -12,18 +12,52 @@ import {
   RotateCcw,
   Paintbrush,
   Maximize2,
-  Minimize2
+  Minimize2,
+  Wand2,
 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import { useStudioStore } from '../../core/useStudioStore';
 import { useWorktree } from '../../core/useWorktree';
 import { useImageEditor } from './hooks/useImageEditor';
-import { DockWorkspace } from '../../components/layout/DockWorkspace';
+import { DockWorkspace, type DockLayoutNode } from '../../components/layout/DockWorkspace';
 import LayerManager from './LayerManager';
 import EditingTools from './EditingTools';
 import { ToolType, ToolSettings } from './types';
+import ArtToolLookup from './ArtToolLookup';
+import { useToolShortcuts } from './hooks/useToolShortcuts';
+import './art-image-editor.css';
+import {
+  DEFAULT_DOCUMENT_BOUNDS,
+  type CanvasBounds,
+  getCanvasContentBounds,
+  getCanvasExportBounds,
+  getFitViewportTransform,
+  isCanvasBounds,
+} from './canvasBounds';
 
 const CANVAS_SIZE = 512;
+const ART_TOOL_SHORTCUTS = {
+  select: 'v',
+  selection: 'm',
+  brush: 'b',
+  eraser: 'e',
+  shape: 'u',
+  text: 't',
+  crop: 'c',
+};
+const DEFAULT_ART_EDITOR_LAYOUT: DockLayoutNode = {
+  kind: 'split',
+  axis: 'horizontal',
+  ratio: 0.7,
+  first: { kind: 'panel', panelId: 'canvas' },
+  second: {
+    kind: 'split',
+    axis: 'vertical',
+    ratio: 0.5,
+    first: { kind: 'panel', panelId: 'layers' },
+    second: { kind: 'panel', panelId: 'tool-options' },
+  },
+};
 
 const ImageEditor: React.FC = () => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -35,25 +69,85 @@ const ImageEditor: React.FC = () => {
   const {
     fabricRef,
     activeTool,
+    setActiveTool,
     syncCanvasToYjs,
     pushSnapshot,
+    resetHistory,
     undo,
     redo,
     canUndo,
     canRedo
   } = useImageEditor(yImage);
+  const { shortcuts: toolShortcuts, updateShortcut } = useToolShortcuts(
+    'studio-art-tool-shortcuts:v1',
+    ART_TOOL_SHORTCUTS,
+    setActiveTool,
+  );
 
   const [canvas, setCanvas] = useState<Canvas | null>(null);
   const [selectedLayer, setSelectedLayer] = useState<number | null>(null);
+  const [contentBounds, setContentBounds] = useState<CanvasBounds | null>(null);
+  const [documentBounds, setDocumentBounds] = useState<CanvasBounds | null>(null);
+  const [canvasStateReady, setCanvasStateReady] = useState(false);
   const [zoomLevel, setZoomLevel] = useState<number>(100);
   const [isSpacePanning, setIsSpacePanning] = useState<boolean>(false);
-  const [isMaskMode, setIsMaskMode] = useState<boolean>(false);
+  const [isMaskMode] = useState<boolean>(false);
   const activeToolRef = useRef(activeTool);
   const isSpacePanningRef = useRef(isSpacePanning);
-  const fitScaleRef = useRef(1);
+  const activeImageDataRef = useRef<string | null | undefined>(undefined);
+  const activeImagePreviewRef = useRef<boolean | null | undefined>(undefined);
+  const imageLoadRevisionRef = useRef(0);
+  const canvasRestoreRevisionRef = useRef(0);
+  const canvasRestoreQueueRef = useRef(Promise.resolve());
+  const isRestoringCanvasRef = useRef(false);
+  const contentBoundsRef = useRef<CanvasBounds | null>(null);
+  contentBoundsRef.current = contentBounds;
+  const viewBoundsRef = useRef(DEFAULT_DOCUMENT_BOUNDS);
+  viewBoundsRef.current = documentBounds ?? contentBounds ?? DEFAULT_DOCUMENT_BOUNDS;
   useEffect(() => { activeToolRef.current = activeTool; }, [activeTool]);
   useEffect(() => { isSpacePanningRef.current = isSpacePanning; }, [isSpacePanning]);
   const [isFocusMode, setIsFocusMode] = useState<boolean>(false);
+
+  const handleDocumentBoundsChange = useCallback((bounds: CanvasBounds | null) => {
+    const nextBounds = isCanvasBounds(bounds) ? { ...bounds } : null;
+    setDocumentBounds(nextBounds);
+    if (nextBounds) yImage?.set('documentBounds', nextBounds);
+    else yImage?.delete('documentBounds');
+  }, [yImage]);
+
+  const handleGenerationBoundsChange = useCallback((bounds: CanvasBounds | null) => {
+    if (bounds) yImage?.set('generationBounds', bounds);
+    else yImage?.delete('generationBounds');
+  }, [yImage]);
+
+  const fitCanvasToBounds = useCallback((bounds: CanvasBounds) => {
+    const currentCanvas = fabricRef.current;
+    if (!currentCanvas) return;
+
+    const transform = getFitViewportTransform(
+      currentCanvas.getWidth(),
+      currentCanvas.getHeight(),
+      bounds,
+    );
+    currentCanvas.setViewportTransform(transform);
+    setZoomLevel(Math.round(transform[0] * 100));
+  }, [fabricRef]);
+
+  useEffect(() => {
+    if (!yImage) {
+      setDocumentBounds(null);
+      return;
+    }
+
+    const updateBounds = () => {
+      const savedBounds = yImage.get('documentBounds');
+      setDocumentBounds(isCanvasBounds(savedBounds) ? { ...savedBounds } : null);
+    };
+
+    yImage.observe(updateBounds);
+    updateBounds();
+    return () => yImage.unobserve(updateBounds);
+  }, [yImage]);
 
   const [toolSettings, setToolSettings] = useState<ToolSettings>({
     brushSize: 8,
@@ -89,7 +183,7 @@ const ImageEditor: React.FC = () => {
     const c = new Canvas(canvasRef.current, {
       width: CANVAS_SIZE,
       height: CANVAS_SIZE,
-      backgroundColor: '#0a0a0a',
+      backgroundColor: 'transparent',
       preserveObjectStacking: true,
       selection: true,
       defaultCursor: 'crosshair',
@@ -105,12 +199,14 @@ const ImageEditor: React.FC = () => {
 
     // History & Sync events
     const handleMutation = () => {
+      if (isRestoringCanvasRef.current) return;
+      setContentBounds(getCanvasContentBounds(c));
       syncCanvasToYjs();
       pushSnapshot();
     };
 
     const handleSelection = () => {
-      const activeObject = c.getActiveObject();
+      const activeObject = c.getActiveObjects()[0];
       const layerIndex = activeObject ? c.getObjects().indexOf(activeObject) : -1;
       setSelectedLayer(layerIndex !== -1 ? layerIndex : null);
     };
@@ -118,6 +214,20 @@ const ImageEditor: React.FC = () => {
     c.on('object:modified', handleMutation);
     c.on('object:added', handleMutation);
     c.on('object:removed', handleMutation);
+    c.on('before:path:created', event => {
+      if (activeToolRef.current !== ToolType.ERASER) return;
+      const eraserPath = event.path as typeof event.path & {
+        isEraser?: boolean;
+        layerName?: string;
+      };
+      eraserPath.set({
+        globalCompositeOperation: 'destination-out',
+        selectable: false,
+        evented: false,
+      });
+      eraserPath.isEraser = true;
+      eraserPath.layerName = 'Eraser';
+    });
     c.on('selection:created', handleSelection);
     c.on('selection:updated', handleSelection);
     c.on('selection:cleared', () => setSelectedLayer(null));
@@ -128,7 +238,7 @@ const ImageEditor: React.FC = () => {
       let zoom = c.getZoom() * (0.999 ** delta);
       zoom = Math.min(Math.max(0.1, zoom), 10);
       c.zoomToPoint(c.getViewportPoint(opt.e), zoom);
-      setZoomLevel(Math.round(zoom * fitScaleRef.current * 100));
+      setZoomLevel(Math.round(zoom * 100));
       opt.e.preventDefault();
       opt.e.stopPropagation();
     });
@@ -227,39 +337,128 @@ const ImageEditor: React.FC = () => {
       }
     });
 
-    // Initial snapshot
-    setTimeout(() => pushSnapshot(), 200);
-
     return () => {
+      if (fabricRef.current === c) fabricRef.current = null;
       c.dispose();
     };
   }, [syncCanvasToYjs, pushSnapshot, fabricRef]);
 
   useEffect(() => {
+    if (!canvas) return;
+
+    const revision = ++canvasRestoreRevisionRef.current;
+    let active = true;
+    const savedCanvasData = yImage?.get('canvasData');
+    const savedDocumentBounds = yImage?.get('documentBounds');
+    setCanvasStateReady(false);
+    setSelectedLayer(null);
+    activeImageDataRef.current = undefined;
+    activeImagePreviewRef.current = undefined;
+    imageLoadRevisionRef.current += 1;
+    isRestoringCanvasRef.current = true;
+
+    const restore = canvasRestoreQueueRef.current.then(async () => {
+      const isCurrentCanvas = () =>
+        active &&
+        revision === canvasRestoreRevisionRef.current &&
+        fabricRef.current === canvas;
+      if (!isCurrentCanvas()) return;
+
+      try {
+        canvas.clear();
+        canvas.backgroundColor = 'transparent';
+        if (typeof savedCanvasData === 'string') {
+          const parsed: unknown = JSON.parse(savedCanvasData);
+          if (
+            !parsed ||
+            typeof parsed !== 'object' ||
+            Array.isArray(parsed) ||
+            !Array.isArray((parsed as { objects?: unknown }).objects)
+          ) {
+            throw new Error('Saved canvas data must contain an objects array.');
+          }
+          await canvas.loadFromJSON(savedCanvasData);
+        }
+
+        if (!isCurrentCanvas()) return;
+
+        canvas.renderAll();
+        const bounds = getCanvasContentBounds(canvas);
+        const explicitBounds = isCanvasBounds(savedDocumentBounds)
+          ? { ...savedDocumentBounds }
+          : null;
+        setDocumentBounds(explicitBounds);
+        setContentBounds(bounds);
+        setSelectedLayer(null);
+        fitCanvasToBounds(explicitBounds ?? bounds ?? DEFAULT_DOCUMENT_BOUNDS);
+        resetHistory();
+        pushSnapshot();
+        setCanvasStateReady(true);
+      } catch (error) {
+        if (!isCurrentCanvas()) return;
+        console.error('Canvas restoration failed', error);
+        canvas.clear();
+        canvas.backgroundColor = 'transparent';
+        canvas.renderAll();
+        const explicitBounds = isCanvasBounds(savedDocumentBounds)
+          ? { ...savedDocumentBounds }
+          : null;
+        setDocumentBounds(explicitBounds);
+        setContentBounds(null);
+        setSelectedLayer(null);
+        fitCanvasToBounds(explicitBounds ?? DEFAULT_DOCUMENT_BOUNDS);
+        resetHistory();
+        pushSnapshot();
+        toast.error('Saved canvas data could not be restored; the canvas was cleared.');
+        setCanvasStateReady(true);
+      } finally {
+        if (revision === canvasRestoreRevisionRef.current) {
+          isRestoringCanvasRef.current = false;
+        }
+      }
+    });
+    canvasRestoreQueueRef.current = restore;
+
+    return () => {
+      active = false;
+      if (revision === canvasRestoreRevisionRef.current) {
+        canvasRestoreRevisionRef.current += 1;
+      }
+    };
+  }, [canvas, yImage, fitCanvasToBounds, resetHistory, pushSnapshot, fabricRef]);
+
+  useEffect(() => {
     if (!canvas || !containerRef.current) return;
 
     const container = containerRef.current;
-    const resizeCanvasToFit = () => {
+    let active = true;
+    const resizeCanvas = () => {
+      if (!active || fabricRef.current !== canvas) return;
       const { width, height } = container.getBoundingClientRect();
-      const displaySize = Math.min(width, height);
-      if (displaySize <= 0) return;
-
-      const fitScale = displaySize / CANVAS_SIZE;
-      if (Math.abs(fitScaleRef.current - fitScale) < 0.001) return;
-
-      fitScaleRef.current = fitScale;
-      canvas.setDimensions(
-        { width: `${displaySize}px`, height: `${displaySize}px` },
-        { cssOnly: true },
-      );
-      setZoomLevel(Math.round(canvas.getZoom() * fitScale * 100));
+      const viewportWidth = Math.max(1, Math.floor(width));
+      const viewportHeight = Math.max(1, Math.floor(height));
+      canvas.setDimensions({ width: viewportWidth, height: viewportHeight });
+      canvas.setViewportTransform(getFitViewportTransform(
+        viewportWidth,
+        viewportHeight,
+        viewBoundsRef.current,
+      ));
+      setZoomLevel(Math.round(canvas.getZoom() * 100));
     };
 
-    const resizeObserver = new ResizeObserver(resizeCanvasToFit);
+    const resizeObserver = new ResizeObserver(resizeCanvas);
     resizeObserver.observe(container);
-    resizeCanvasToFit();
-    return () => resizeObserver.disconnect();
-  }, [canvas]);
+    resizeCanvas();
+    return () => {
+      active = false;
+      resizeObserver.disconnect();
+    };
+  }, [canvas, fabricRef]);
+
+  useEffect(() => {
+    if (!canvas) return;
+    fitCanvasToBounds(documentBounds ?? contentBoundsRef.current ?? DEFAULT_DOCUMENT_BOUNDS);
+  }, [canvas, documentBounds, fitCanvasToBounds]);
 
   // Spacebar panning listener
   useEffect(() => {
@@ -282,11 +481,40 @@ const ImageEditor: React.FC = () => {
     };
   }, []);
 
+  useEffect(() => {
+    const handleHistoryShortcut = (event: KeyboardEvent) => {
+      const target = event.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.isContentEditable || target.closest('input, textarea, select'))
+      ) {
+        return;
+      }
+      if ((!event.ctrlKey && !event.metaKey) || event.altKey) return;
+
+      const key = event.key.toLowerCase();
+      if (key === 'z' && event.shiftKey && canRedo) {
+        event.preventDefault();
+        redo();
+      } else if (key === 'y' && canRedo) {
+        event.preventDefault();
+        redo();
+      } else if (key === 'z' && !event.shiftKey && canUndo) {
+        event.preventDefault();
+        undo();
+      }
+    };
+
+    window.addEventListener('keydown', handleHistoryShortcut);
+    return () => window.removeEventListener('keydown', handleHistoryShortcut);
+  }, [canRedo, canUndo, redo, undo]);
+
   // Update canvas tool state
   useEffect(() => {
     const c = fabricRef.current;
     if (!c) return;
 
+    c.skipTargetFind = activeTool !== ToolType.SELECT || isMaskMode;
     if (isMaskMode) {
       c.isDrawingMode = true;
       if (c.freeDrawingBrush) {
@@ -341,9 +569,21 @@ const ImageEditor: React.FC = () => {
   // Synchronize base image and Yjs
   useEffect(() => {
     const c = fabricRef.current;
-    if (!c) return;
+    if (!c || !canvasStateReady || isRestoringCanvasRef.current) return;
+
+    const removeBaseImages = () => {
+      c.getObjects('image').forEach(object => {
+        if (
+          object instanceof FabricImage &&
+          (object as FabricImage & { layerName?: string }).layerName === 'Base Background'
+        ) {
+          c.remove(object);
+        }
+      });
+    };
 
     const update = () => {
+      if (isRestoringCanvasRef.current) return;
       let activeImageData = yImage?.get('baseImageData');
       let isProposalPreview = false;
 
@@ -355,9 +595,26 @@ const ImageEditor: React.FC = () => {
         }
       }
 
-      if (activeImageData) {
-        FabricImage.fromURL(`data:image/png;base64,${activeImageData}`).then(loaded => {
-          c.getObjects('image').forEach(o => c.remove(o));
+      const imageData = typeof activeImageData === 'string' ? activeImageData : null;
+      if (
+        imageData === activeImageDataRef.current &&
+        isProposalPreview === activeImagePreviewRef.current
+      ) {
+        return;
+      }
+
+      activeImageDataRef.current = imageData;
+      activeImagePreviewRef.current = isProposalPreview;
+      const revision = ++imageLoadRevisionRef.current;
+      if (imageData) {
+        FabricImage.fromURL(`data:image/png;base64,${imageData}`).then(loaded => {
+          if (revision !== imageLoadRevisionRef.current || fabricRef.current !== c) return;
+          const alreadyRestored = c.getObjects('image').some(object =>
+            object instanceof FabricImage &&
+            object.getSrc() === `data:image/png;base64,${imageData}`,
+          );
+          if (alreadyRestored) return;
+          removeBaseImages();
           loaded.set({
             selectable: false,
             evented: false,
@@ -367,7 +624,12 @@ const ImageEditor: React.FC = () => {
           c.add(loaded);
           c.sendObjectToBack(loaded);
           c.renderAll();
+          setContentBounds(getCanvasContentBounds(c));
+          fitCanvasToBounds(getCanvasContentBounds(c) ?? DEFAULT_DOCUMENT_BOUNDS);
         });
+      } else {
+        removeBaseImages();
+        setContentBounds(getCanvasContentBounds(c));
       }
     };
 
@@ -379,35 +641,35 @@ const ImageEditor: React.FC = () => {
       yImage?.unobserve(update);
       if (yExperimental) yExperimental.unobserve(update);
     };
-  }, [yImage, yExperimental, isReviewMode, activeProposalId, proposals, fabricRef]);
+  }, [yImage, yExperimental, isReviewMode, activeProposalId, proposals, fabricRef, fitCanvasToBounds, canvasStateReady]);
 
   // Zoom helpers
   const handleZoomIn = () => {
     const c = fabricRef.current;
     if (!c) return;
-    let nextZoom = c.getZoom() * 1.25;
+    let nextZoom = c.viewportTransform[0] * 1.25;
     nextZoom = Math.min(nextZoom, 10);
-    c.setZoom(nextZoom);
-    setZoomLevel(Math.round(nextZoom * fitScaleRef.current * 100));
+    const center = new Point(c.getWidth() / 2, c.getHeight() / 2);
+    c.zoomToPoint(center, nextZoom);
+    setZoomLevel(Math.round(nextZoom * 100));
     c.renderAll();
   };
 
   const handleZoomOut = () => {
     const c = fabricRef.current;
     if (!c) return;
-    let nextZoom = c.getZoom() / 1.25;
+    let nextZoom = c.viewportTransform[0] / 1.25;
     nextZoom = Math.max(nextZoom, 0.1);
-    c.setZoom(nextZoom);
-    setZoomLevel(Math.round(nextZoom * fitScaleRef.current * 100));
+    const center = new Point(c.getWidth() / 2, c.getHeight() / 2);
+    c.zoomToPoint(center, nextZoom);
+    setZoomLevel(Math.round(nextZoom * 100));
     c.renderAll();
   };
 
   const handleResetZoom = () => {
     const c = fabricRef.current;
     if (!c) return;
-    c.setZoom(1);
-    c.setViewportTransform([1, 0, 0, 1, 0, 0]);
-    setZoomLevel(Math.round(fitScaleRef.current * 100));
+    fitCanvasToBounds(documentBounds ?? contentBoundsRef.current ?? DEFAULT_DOCUMENT_BOUNDS);
     c.renderAll();
   };
 
@@ -415,29 +677,67 @@ const ImageEditor: React.FC = () => {
   const handleExportImage = () => {
     const c = fabricRef.current;
     if (!c) return;
-    const dataURL = c.toDataURL({ format: 'png', quality: 1, multiplier: 1 });
-    const link = document.createElement('a');
-    link.download = `artifex-export-${Date.now()}.png`;
-    link.href = dataURL;
-    link.click();
-    toast.success('Image exported successfully');
+    const bounds = getCanvasExportBounds(c, documentBounds);
+    if (!bounds) {
+      toast.error('There is no visible artwork to export.');
+      return;
+    }
+    if (bounds.width > 8192 || bounds.height > 8192) {
+      toast.error('Export dimensions cannot exceed 8192 × 8192 pixels.');
+      return;
+    }
+
+    const previousTransform = [...c.viewportTransform] as [number, number, number, number, number, number];
+    try {
+      c.setViewportTransform([1, 0, 0, 1, 0, 0]);
+      const dataURL = c.toDataURL({
+        format: 'png',
+        quality: 1,
+        multiplier: 1,
+        left: bounds.left,
+        top: bounds.top,
+        width: bounds.width,
+        height: bounds.height,
+        filter: object => {
+          const editorObject = object as typeof object & { isMask?: boolean; isMarquee?: boolean };
+          return object.visible !== false && !object.excludeFromExport &&
+            !editorObject.isMask && !editorObject.isMarquee;
+        },
+      });
+      if (!dataURL || dataURL === 'data:,') {
+        throw new Error('Canvas returned an empty PNG.');
+      }
+      const link = document.createElement('a');
+      link.download = `artifex-export-${bounds.width}x${bounds.height}-${Date.now()}.png`;
+      link.href = dataURL;
+      link.click();
+      toast.success(`Exported ${bounds.width} × ${bounds.height}px PNG.`);
+    } catch (error) {
+      console.error('Image export failed', error);
+      toast.error('Image export failed. Check the browser console for details.');
+    } finally {
+      c.setViewportTransform(previousTransform);
+    }
   };
 
   return (
     <div className={`flex h-full w-full min-h-0 min-w-0 flex-col overflow-hidden bg-studio-background ${isFocusMode ? 'fixed inset-0 z-50' : ''}`}>
       <DockWorkspace
         storageKey="studio-art-editor-panels:v1"
-        minCenterWidth={512}
+        defaultLayout={DEFAULT_ART_EDITOR_LAYOUT}
         panels={[
           {
             id: 'layers',
             title: 'Layers',
             icon: Layers,
-            defaultZone: 'left',
             content: (
               <div className="h-full min-h-0 overflow-hidden">
                 <LayerManager
                   canvas={canvas}
+                  documentBounds={documentBounds}
+                  contentBounds={contentBounds}
+                  onDocumentBoundsChange={handleDocumentBoundsChange}
+                  onGenerationBoundsChange={handleGenerationBoundsChange}
                   onLayerSelect={layer => {
                     if (layer) setSelectedLayer(parseInt(layer.id.replace('layer-', ''), 10));
                     else setSelectedLayer(null);
@@ -450,11 +750,10 @@ const ImageEditor: React.FC = () => {
             id: 'canvas',
             title: 'Canvas',
             icon: ImageIcon,
-            defaultZone: 'center',
             content: (
               <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-studio-background">
-                <div className="z-10 flex h-11 shrink-0 items-center justify-between border-b border-studio-border bg-studio-header px-3 shadow-sm">
-                  <div className="flex items-center gap-1.5">
+                <div className="z-10 flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-studio-border bg-studio-header px-3 py-1 shadow-sm">
+                  <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                     <button
                       type="button"
                       onClick={undo}
@@ -479,24 +778,15 @@ const ImageEditor: React.FC = () => {
                     <button
                       type="button"
                       disabled
-                      onClick={() => {
-                        const next = !isMaskMode;
-                        setIsMaskMode(next);
-                        if (next) toast('Inpaint Mask Brush active', { icon: '🖌️' });
-                      }}
-                      className={`flex items-center gap-1 rounded border px-2.5 py-1 text-xs font-bold transition-all ${
-                        isMaskMode
-                          ? 'border-red-400 bg-red-500 text-white shadow-sm'
-                          : 'border-studio-border bg-black/30 text-studio-text-dim hover:bg-studio-hover hover:text-white'
-                      }`}
+                      aria-label="Inpaint mask unavailable"
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded border border-studio-border bg-black/30 text-studio-text-dim"
                       title="Image inpainting is not implemented for the configured backends."
                     >
                       <Paintbrush size={13} />
-                      <span>Inpaint Mask - Unavailable</span>
                     </button>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
                     <div className="flex items-center rounded border border-studio-border bg-black/40 px-1.5 py-0.5 font-mono text-xs text-studio-text">
                       <button
                         type="button"
@@ -547,24 +837,22 @@ const ImageEditor: React.FC = () => {
 
                 <div
                   ref={containerRef}
-                  className="relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden bg-[#0c0c14]"
+                  className="studio-canvas-viewport relative min-h-0 min-w-0 flex-1 overflow-hidden"
                 >
-                  <div className="relative flex max-h-full max-w-full items-center justify-center shadow-2xl">
-                    <canvas
-                      ref={canvasRef}
-                      width={CANVAS_SIZE}
-                      height={CANVAS_SIZE}
-                      className="rounded-lg border border-studio-border bg-black shadow-inner"
-                    />
-                    <div className="pointer-events-none absolute left-3 top-3 rounded border border-white/10 bg-black/70 px-2.5 py-1 text-[11px] font-medium text-studio-text shadow-md backdrop-blur-sm">
-                      {isMaskMode ? (
-                        <span className="font-bold uppercase text-red-400">Drawing Inpainting Mask</span>
-                      ) : selectedLayer !== null ? (
-                        `Active: Layer ${selectedLayer + 1}`
-                      ) : (
-                        'No layer selected (Select tool)'
-                      )}
-                    </div>
+                  <canvas
+                    ref={canvasRef}
+                    width={CANVAS_SIZE}
+                    height={CANVAS_SIZE}
+                    className="block"
+                  />
+                  <div className="pointer-events-none absolute left-3 top-3 rounded border border-studio-border bg-studio-panel/90 px-2.5 py-1 text-[11px] font-medium text-studio-text shadow-md backdrop-blur-sm">
+                    {isMaskMode ? (
+                      <span className="font-bold uppercase text-red-400">Drawing Inpainting Mask</span>
+                    ) : selectedLayer !== null ? (
+                      `Active: Layer ${selectedLayer + 1}`
+                    ) : (
+                      'No layer selected (Select tool)'
+                    )}
                   </div>
                 </div>
               </div>
@@ -574,15 +862,34 @@ const ImageEditor: React.FC = () => {
             id: 'tool-options',
             title: 'Tool Options',
             icon: SlidersHorizontal,
-            defaultZone: 'right',
             content: (
-              <div className="h-full min-h-0 overflow-y-auto">
-                <EditingTools
-                  canvas={canvas}
-                  activeTool={activeTool as ToolType}
-                  toolSettings={toolSettings}
-                  onSettingsChange={handleSettingsChange}
-                />
+              <div className="flex h-full min-h-0 flex-col overflow-hidden">
+                <div className="shrink-0 border-b border-studio-border p-2">
+                  <div className="mb-2 flex items-center gap-2 text-xs font-bold text-studio-text">
+                    <Wand2 size={14} className="text-studio-accent" />
+                    <span>Tools</span>
+                  </div>
+                  <ArtToolLookup
+                    activeTool={activeTool}
+                    onToolSelect={setActiveTool}
+                    toolShortcuts={toolShortcuts}
+                    onShortcutChange={(toolId, value) => {
+                      const error = updateShortcut(toolId, value);
+                      if (error) toast.error(error);
+                    }}
+                  />
+                </div>
+                <div className="min-h-0 flex-1 overflow-hidden">
+                  <EditingTools
+                    canvas={canvas}
+                    activeTool={activeTool as ToolType}
+                    toolSettings={toolSettings}
+                    onSettingsChange={handleSettingsChange}
+                    documentBounds={documentBounds}
+                    contentBounds={contentBounds}
+                    onDocumentBoundsChange={handleDocumentBoundsChange}
+                  />
+                </div>
               </div>
             ),
           },

@@ -10,9 +10,94 @@ from app import app
 from art_service import art_service
 from routes.api_management.api_management import profiles_db
 from services.api_service import ApiService, api_service
+from services.generation_provider import (
+    GenerationProviderError,
+    GenerationProviderRequest,
+    generation_provider_registry,
+)
 
 
 client = TestClient(app)
+
+
+@pytest.mark.parametrize(
+    ("config", "expected"),
+    [
+        ({"width": 512, "height": 256}, (512, 256)),
+        ({"size": "512x256"}, (512, 256)),
+        ({}, (1024, 1024)),
+    ],
+)
+def test_api_generation_resolves_explicit_dimensions(config, expected):
+    assert art_service._resolve_api_dimensions(config) == expected
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"width": 512},
+        {"width": 512, "height": 256, "size": "1024x1024"},
+        {"size": "512x256x128"},
+    ],
+)
+def test_api_generation_rejects_invalid_or_conflicting_dimensions(config):
+    with pytest.raises(ValueError):
+        art_service._resolve_api_dimensions(config)
+
+
+@pytest.mark.asyncio
+async def test_image_service_preserves_typed_provider_failure(monkeypatch):
+    async def fail_generation(_provider_id, _request):
+        raise GenerationProviderError(
+            "unsupported_generation_dimensions",
+            "Workflow does not map requested dimensions.",
+        )
+
+    monkeypatch.setattr(
+        generation_provider_registry,
+        "generate",
+        fail_generation,
+    )
+
+    result = await art_service.generate(
+        "dimension failure test",
+        13,
+        {"provider_id": "comfy"},
+    )
+
+    assert result == {
+        "error": "Workflow does not map requested dimensions.",
+        "error_code": "unsupported_generation_dimensions",
+    }
+
+
+@pytest.mark.asyncio
+async def test_diffusers_adapter_forwards_requested_dimensions(monkeypatch):
+    received = {}
+
+    async def fake_generate_local(
+        _prompt,
+        _seed,
+        gen_config,
+        _model_type,
+        _stream_callback,
+    ):
+        received["dimensions"] = (gen_config.get("width"), gen_config.get("height"))
+        return {"image_base64": "encoded-image", "backend": "local_gpu"}
+
+    monkeypatch.setattr(art_service, "_generate_local", fake_generate_local)
+
+    result = await art_service._generate_diffusers_provider(
+        GenerationProviderRequest(
+            operation="generate_image",
+            prompt="A test image",
+            seed=7,
+            config={"model": "sdxl", "width": 512, "height": 256},
+        )
+    )
+
+    assert received["dimensions"] == (512, 256)
+    assert result.image_base64 == "encoded-image"
 
 
 @pytest.fixture
@@ -261,6 +346,8 @@ async def test_replicate_image_response_is_encoded_as_base64(monkeypatch):
 
     def fake_post(_url, **kwargs):
         assert kwargs["headers"]["Authorization"] == "Token test-provider-key"
+        assert kwargs["json"]["input"]["width"] == 512
+        assert kwargs["json"]["input"]["height"] == 256
         return FakeResponse(201, {"urls": {"get": "prediction-url"}})
 
     def fake_get(url, **_kwargs):
@@ -277,12 +364,73 @@ async def test_replicate_image_response_is_encoded_as_base64(monkeypatch):
     result = await art_service._generate_replicate(
         "A test image",
         3,
-        {},
+        {"width": 512, "height": 256},
         "test-model",
         api_key="test-provider-key",
     )
 
     assert result["image_base64"] == base64.b64encode(image_bytes).decode("ascii")
+
+
+@pytest.mark.asyncio
+async def test_runpod_receives_explicit_generation_dimensions(monkeypatch):
+    class FakeResponse:
+        status_code = 200
+        text = ""
+        content = b"image"
+
+        def json(self):
+            return {"output": {"url": "image-url"}}
+
+        def raise_for_status(self):
+            return None
+
+    def fake_post(_url, **kwargs):
+        assert kwargs["json"]["input"]["width"] == 512
+        assert kwargs["json"]["input"]["height"] == 256
+        return FakeResponse()
+
+    def fake_get(_url, **_kwargs):
+        return FakeResponse()
+
+    monkeypatch.setattr(requests, "post", fake_post)
+    monkeypatch.setattr(requests, "get", fake_get)
+
+    result = await art_service._generate_runpod(
+        "A test image",
+        3,
+        {"width": 512, "height": 256},
+        "test-model",
+        api_key="test-provider-key",
+    )
+
+    assert result["image_base64"] == base64.b64encode(b"image").decode("ascii")
+
+
+@pytest.mark.asyncio
+async def test_openai_receives_explicit_generation_dimensions(monkeypatch):
+    class FakeResponse:
+        status_code = 200
+        text = ""
+
+        def json(self):
+            return {"data": [{"b64_json": "encoded-image"}]}
+
+    def fake_post(_url, **kwargs):
+        assert kwargs["json"]["size"] == "512x256"
+        return FakeResponse()
+
+    monkeypatch.setattr(requests, "post", fake_post)
+
+    result = await art_service._generate_openai(
+        "A test image",
+        3,
+        {"width": 512, "height": 256},
+        "test-model",
+        api_key="test-provider-key",
+    )
+
+    assert result["image_base64"] == "encoded-image"
 
 
 @pytest.mark.parametrize(

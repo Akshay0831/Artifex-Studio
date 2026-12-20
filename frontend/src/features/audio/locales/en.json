@@ -1,0 +1,37 @@
+{
+  "title": "Audio Mixer",
+  "tracks": {
+    "add": "Add Track",
+    "delete": "Delete Track",
+    "mute": "Mute",
+    "solo": "Solo",
+    "volume": "Volume",
+    "pan": "Pan",
+    "effects": "Effects"
+  },
+  "generation": {
+    "title": "AI Audio Generation",
+    "style": "Style",
+    "mood": "Mood",
+    "tempo": "Tempo",
+    "key": "Key",
+    "genre": "Genre",
+    "generate": "Generate",
+    "cancel": "Cancel",
+    "regenerate": "Regenerate"
+  },
+  "export": {
+    "title": "Export Audio",
+    "format": "Format",
+    "mp3": "MP3",
+    "wav": "WAV",
+    "flac": "FLAC",
+    "aac": "AAC",
+    "quality": "Quality",
+    "bitrate": "Bitrate",
+    "sampleRate": "Sample Rate",
+    "download": "Download",
+    "preview": "Preview"
+  },
+  "navigationLabel": "Audio Mixer"
+}

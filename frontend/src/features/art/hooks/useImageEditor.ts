@@ -1,5 +1,6 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { Canvas } from 'fabric';
+import { CANVAS_OBJECT_PROPERTIES } from '../canvasBounds';
 
 export const useActiveImageTool = (yImage: any) => {
   const [activeTool, setActiveToolState] = useState(() => {
@@ -44,10 +45,16 @@ export const useImageEditor = (yImage: any) => {
     setCanRedo(historyIndexRef.current < historyStackRef.current.length - 1);
   }, []);
 
+  const resetHistory = useCallback(() => {
+    historyStackRef.current = [];
+    historyIndexRef.current = -1;
+    updateUndoRedoState();
+  }, [updateUndoRedoState]);
+
   const pushSnapshot = useCallback(() => {
     if (!fabricRef.current || isApplyingHistoryRef.current) return;
     try {
-      const jsonStr = JSON.stringify(fabricRef.current.toJSON());
+      const jsonStr = JSON.stringify(fabricRef.current.toObject(CANVAS_OBJECT_PROPERTIES));
       // Discard any redo states ahead of current index
       const newStack = historyStackRef.current.slice(0, historyIndexRef.current + 1);
       newStack.push(jsonStr);
@@ -66,7 +73,7 @@ export const useImageEditor = (yImage: any) => {
 
   const syncCanvasToYjs = useCallback(() => {
     if (!fabricRef.current) return;
-    const canvasJson = fabricRef.current.toJSON();
+    const canvasJson = fabricRef.current.toObject(CANVAS_OBJECT_PROPERTIES);
     const currentYjsData = yImage?.get('canvasData') as string;
     const nextYjsData = JSON.stringify(canvasJson);
     
@@ -123,6 +130,7 @@ export const useImageEditor = (yImage: any) => {
     setActiveTool,
     syncCanvasToYjs,
     pushSnapshot,
+    resetHistory,
     undo,
     redo,
     canUndo,

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import * as Y from 'yjs';
 import { useStudioStore } from './useStudioStore';
+import { ApiErrorHandler } from '../utils/apiErrorHandler';
 
 /**
  * Hook for managing project settings and cross-modal state.
@@ -60,9 +61,7 @@ export const useProjectConfig = () => {
       setSceneAnalysisError(null);
       setIsAnalyzingScene(true);
     } catch (error) {
-      setSceneAnalysisError(
-        error instanceof Error ? error.message : 'Could not send the scene analysis request.',
-      );
+      setSceneAnalysisError(ApiErrorHandler.handleError(error));
       setIsAnalyzingScene(false);
     }
   }, [sendMessage, extensions, featureMaps]);
@@ -97,17 +96,15 @@ export const useProjectConfig = () => {
           );
         });
       } catch (error) {
-        setSceneAnalysisError(
-          error instanceof Error ? error.message : 'An extension could not apply scene analysis.',
-        );
+        setSceneAnalysisError(ApiErrorHandler.handleError(error));
       }
     } else if (lastMessage?.type === 'error' && lastMessage.operation === 'analyze_scene') {
       setIsAnalyzingScene(false);
-      setSceneAnalysisError(
+      setSceneAnalysisError(ApiErrorHandler.handleError(
         typeof lastMessage.message === 'string'
-          ? lastMessage.message
-          : 'Scene analysis failed.',
-      );
+          ? { message: lastMessage.message, request_id: lastMessage.request_id }
+          : new Error('Scene analysis failed.'),
+      ));
     }
   }, [lastMessage, yProjectConfig, extensions, featureMaps]);
 

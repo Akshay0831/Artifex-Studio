@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { ThumbsUp, Loader2, FlaskConical, Globe, Wand2, Palette, Plus, X, FolderOpen } from 'lucide-react';
+import { ThumbsUp, Loader2, Globe, Wand2, Palette, Plus, X, FolderOpen } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import { useStudioStore } from '../../core/useStudioStore';
 import { useArtGeneration } from './hooks/useArtGeneration';
@@ -7,14 +7,11 @@ import { useWorktree } from '../../core/useWorktree';
 import { useProjectConfig } from '../../core/useProjectConfig';
 import { useApiKey } from '../../components/ApiKeyManager/ApiKeyContextValue';
 import { textGenerationApi } from '../../services/api';
-import { useActiveImageTool } from './hooks/useImageEditor';
-import { useToolShortcuts } from './hooks/useToolShortcuts';
 import { ApiErrorHandler } from '../../utils/apiErrorHandler';
 
 import { StudioSelect, StudioToggle, StudioSlider } from '../../core/ui/Controls';
 import { SidebarSection } from '../../components/lookup/CollapsibleSidebar';
 import { DockSectionStack } from '../../components/layout/DockSectionStack';
-import ArtToolLookup from './ArtToolLookup';
 import type {
   ImagePaletteSettings,
   ImagePaletteSourceReference,
@@ -24,16 +21,6 @@ import type {
 import { ProjectReferenceLibrary } from '../../core/projects/ProjectReferenceLibrary';
 import { projectsApi } from '../../services/api';
 import { ThemedAlert } from '../../components/ui/themed/ThemedAlert';
-
-const ART_TOOL_SHORTCUTS = {
-  select: 'v',
-  selection: 'm',
-  brush: 'b',
-  eraser: 'e',
-  shape: 'u',
-  text: 't',
-  crop: 'c',
-};
 
 const isImagePaletteSourceReference = (
   value: unknown,
@@ -63,12 +50,6 @@ export const ArtControls: React.FC = () => {
     flushPersistence,
   } = useStudioStore();
   const yImage = featureMaps.image;
-  const { activeTool, setActiveTool } = useActiveImageTool(yImage);
-  const { shortcuts: toolShortcuts, updateShortcut } = useToolShortcuts(
-    'studio-art-tool-shortcuts:v1',
-    ART_TOOL_SHORTCUTS,
-    setActiveTool,
-  );
   const { startReview } = useWorktree();
   const { stylePreset, updateConfig, refinePrompt } = useProjectConfig();
   const { state: apiKeyState } = useApiKey();
@@ -91,6 +72,7 @@ export const ArtControls: React.FC = () => {
     setNumVariations,
     model,
     providerId,
+    generationBounds,
   } = useArtGeneration();
 
   const [prompt, setPrompt] = useState('');
@@ -104,10 +86,6 @@ export const ArtControls: React.FC = () => {
   const [preserveAlpha, setPreserveAlpha] = useState(true);
   const [targetWorktree, setTargetWorktree] = useState<'main' | 'experimental'>('main');
   const [isRefining, setIsRefining] = useState(false);
-  const handleShortcutChange = (toolId: string, value: string) => {
-    const error = updateShortcut(toolId, value);
-    if (error) toast.error(error);
-  };
   useEffect(() => {
     if (lastMessage?.type === 'prompt_refined') {
       setPrompt(lastMessage.refined);
@@ -199,15 +177,7 @@ export const ArtControls: React.FC = () => {
         yPrompt?.set('currentPrompt', refined);
         toast.success(`Prompt refined with ${model}.`);
       }).catch(error => {
-        const response = typeof error === 'object' && error !== null && 'response' in error
-          ? (error as { response?: { data?: { detail?: unknown } } }).response
-          : undefined;
-        const detail = response?.data?.detail;
-        toast.error(
-          typeof detail === 'string'
-            ? detail
-            : ApiErrorHandler.handleError(error),
-        );
+        toast.error(ApiErrorHandler.handleError(error));
       }).finally(() => setIsRefining(false));
       return;
     }
@@ -216,7 +186,7 @@ export const ArtControls: React.FC = () => {
       refinePrompt(prompt);
     } catch (error) {
       setIsRefining(false);
-      toast.error(error instanceof Error ? error.message : 'Could not enhance the prompt.');
+      toast.error(ApiErrorHandler.handleError(error));
     }
   };
 
@@ -270,6 +240,8 @@ export const ArtControls: React.FC = () => {
     yImage.set('baseImageData', data);
     // Clear canvas objects when promoting new base image
     yImage.set('canvasData', JSON.stringify({ version: "5.3.0", objects: [] }));
+    yImage.delete('documentBounds');
+    yImage.delete('generationBounds');
     toast.success('Promoted to canvas');
 
     if (yHistory) {
@@ -323,26 +295,22 @@ export const ArtControls: React.FC = () => {
     );
     const bitmap = await createImageBitmap(imageBlob);
     try {
+      if (bitmap.width < 1 || bitmap.height < 1 || bitmap.width > 8192 || bitmap.height > 8192) {
+        throw new Error('Reference image dimensions must be between 1 and 8192 pixels.');
+      }
       const canvas = document.createElement('canvas');
-      canvas.width = 512;
-      canvas.height = 512;
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
       const context = canvas.getContext('2d');
       if (!context) throw new Error('Could not create an image canvas.');
 
-      const scale = Math.min(512 / bitmap.width, 512 / bitmap.height);
-      const width = Math.round(bitmap.width * scale);
-      const height = Math.round(bitmap.height * scale);
-      context.drawImage(
-        bitmap,
-        Math.floor((512 - width) / 2),
-        Math.floor((512 - height) / 2),
-        width,
-        height,
-      );
+      context.drawImage(bitmap, 0, 0);
       const imageBase64 = canvas.toDataURL('image/png').split(',')[1];
       if (!imageBase64) throw new Error('Could not encode the reference image.');
       yImage.set('baseImageData', imageBase64);
       yImage.set('canvasData', JSON.stringify({ version: '5.3.0', objects: [] }));
+      yImage.delete('documentBounds');
+      yImage.delete('generationBounds');
       yHistory?.push([{
         type: 'reference',
         label: reference.original_filename,
@@ -365,16 +333,6 @@ export const ArtControls: React.FC = () => {
   return (
     <div className="h-full min-h-0 overflow-y-auto custom-scrollbar bg-studio-panel">
       <DockSectionStack storageKey="studio-art-sections:v1">
-          {/* Tool Selection Section */}
-          <SidebarSection title="Tools" icon={Wand2}>
-            <ArtToolLookup
-              activeTool={activeTool}
-              onToolSelect={setActiveTool}
-              toolShortcuts={toolShortcuts}
-              onShortcutChange={handleShortcutChange}
-            />
-          </SidebarSection>
-
           <SidebarSection title="Project References" icon={FolderOpen}>
             <ProjectReferenceLibrary
               onProjectChange={activateProject}
@@ -392,24 +350,24 @@ export const ArtControls: React.FC = () => {
               stateKey="model"
               options={models}
             />
+            {(providerId === null || providerId === 'diffusers') && (model === 'flux' || model === 'sdxl') && (
+              <details className="mt-3 rounded border border-studio-border bg-studio-panel">
+                <summary className="cursor-pointer list-none px-2 py-1.5 text-[10px] font-bold uppercase tracking-wider text-studio-text-dim hover:bg-studio-hover">
+                  Model options
+                </summary>
+                {model === 'flux' && (
+                  <div className="border-t border-blue-900/30 p-2">
+                    <StudioToggle label="Ultra Detail" yMap={yPrompt} stateKey="ultra_detail" />
+                  </div>
+                )}
+                {model === 'sdxl' && (
+                  <div className="border-t border-orange-900/30 p-2">
+                    <StudioToggle label="Fast Mode" yMap={yPrompt} stateKey="fast_mode" />
+                  </div>
+                )}
+              </details>
+            )}
           </SidebarSection>
-
-          {/* Model-Specific Tools */}
-          {(providerId === null || providerId === 'diffusers') && model === 'flux' && (
-            <SidebarSection title="Flux Tools" icon={Globe}>
-              <div className="flex flex-col gap-2 rounded border border-blue-900/30 bg-blue-900/10 p-3">
-                <StudioToggle label="Ultra Detail" yMap={yPrompt} stateKey="ultra_detail" />
-              </div>
-            </SidebarSection>
-          )}
-
-          {(providerId === null || providerId === 'diffusers') && model === 'sdxl' && (
-            <SidebarSection title="SDXL Optimizers" icon={FlaskConical}>
-              <div className="flex flex-col gap-2 rounded border border-orange-900/30 bg-orange-900/10 p-3">
-                <StudioToggle label="Fast Mode" yMap={yPrompt} stateKey="fast_mode" />
-              </div>
-            </SidebarSection>
-          )}
 
           {/* Generation Controls Section */}
           <SidebarSection title="Generation" icon={Wand2}>
@@ -615,20 +573,17 @@ export const ArtControls: React.FC = () => {
               </div>
 
               {/* Generate and unavailable feature controls */}
+              {generationBounds && (
+                <p className="rounded border border-studio-border bg-studio-background px-2 py-1.5 text-[10px] leading-relaxed text-studio-text-dim">
+                  Selected layer bounds: {generationBounds.width} × {generationBounds.height}px. Generation uses this resolution; each side must be 64–2048px and divisible by 8.
+                </p>
+              )}
               <button 
                 onClick={handleGenerate}
                 disabled={!prompt.trim() && !isGenerating}
                 className={`py-2 rounded font-bold text-xs transition-all ${isGenerating ? 'bg-red-900/50 text-red-200 border border-red-800' : 'bg-studio-accent text-white hover:bg-studio-accent/80'}`}
               >
                 {isGenerating ? 'STOP' : 'GENERATE'}
-              </button>
-              <button
-                type="button"
-                disabled
-                className="w-full py-2 rounded border border-studio-border bg-black/20 text-xs font-bold text-studio-text-dim opacity-60 cursor-not-allowed"
-                title="Image inpainting is not implemented for the configured backends."
-              >
-                INPAINT MASK AREA - UNAVAILABLE
               </button>
               {generationError && (
                 <ThemedAlert variant="destructive" className="p-2 text-xs">{generationError}</ThemedAlert>

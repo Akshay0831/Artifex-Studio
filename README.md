@@ -19,17 +19,16 @@ Artifex Studio is a local-first creative studio with a React/TypeScript frontend
 - **Portable projects**: Export/import bundles containing project metadata, original reference assets, and per-project Yjs editor state
 - **Local references**: Image/audio references can be uploaded, previewed, and reused from the Art and Audio sidebars
 - **Local text models**: Discover installed Ollama or LM Studio models, configure a loopback endpoint and temperature, and use the selected model for Art prompt refinement
-- **Dockable workspace**: Shell panels and Art Canvas/Layers/Tool Options can be dragged between docks, stacked as tabs, collapsed, resized, and persisted independently
+- **Adaptive workspace**: Panels can be dragged to reorder, stack, or split horizontally/vertically; each panel stays independently visible, and split sizes and collapsed state persist
 - **Local MIDI templates**: Deterministic, editable MIDI patterns are available; they are not AI-generated, reference-conditioned, or rendered audio
 
 ## Workspace appearance and layout
-- Theme mode (light, dark, or system), accent, spacing, density, corner radius, and motion settings are persisted locally and configured together in **Theme Settings**. The setting controls the studio theme tokens, spacing utilities, and rem-based sizing; some feature-specific styles still need further tokenization.
-- The controls, editor, and history/activity panels can be dragged between left, center, and right docks, stacked as tabs, and resized. The active panel title fills its dock header; click anywhere on that header to collapse/expand the dock, with the chevron indicating its state. Collapsed docks use a content-fitted rail with a full-size rotated panel icon and vertical label. Both language pickers use theme colors and show each language's short code. Art/Audio control sections and activity sections toggle from their full headings and can be reordered. Layout and widths persist in browser storage; **Reset panel layout** restores the default workspace. Dock and section spacing follow the selected spacing scale.
-- Empty history/variation panels stay hidden. New AI proposals, generated variations, and completed scene analysis automatically reveal their relevant dock or section, scroll it into view, and briefly highlight it; reduced-motion and animation settings are respected.
-- Inside Art Studio, Canvas, Layers, and Tool Options are a second, independent dock workspace. Its side widths adapt to the available editor space, and its widths and panel arrangement persist separately from the outer studio docks. Audio's arranger/mixer and MIDI/effects/waveform inspector remain integrated views rather than independently dockable panels.
-- Audio pattern tools generate deterministic local MIDI templates and rule-based chords from editable notes. They do not call an AI model, analyze references, or render audio; the waveform inspector now reports when no rendered audio buffer is available instead of showing synthetic peaks. The backend still reports audio composition as unavailable.
-- Ollama and LM Studio profiles discover installed models from loopback runtimes and currently support text inference only. Selecting a local profile enables real text-model refinement of Art prompts; without one, the existing prompt expander only appends built-in style terms. Local models do not generate or condition images, compose audio, or analyze references. Audio text-model workflows remain future work.
-- The frontend uses same-origin HTTP and WebSocket requests by default (including the Vite development proxy); set `VITE_API_BASE_URL` or `VITE_WS_URL` only to use a separate backend origin. Image/audio generation requires the backend WebSocket transport. The status indicator distinguishes an available HTTP health endpoint from a disconnected/missing WebSocket runtime.
+- Theme, accent, spacing, density, corner radius, and motion preferences are configurable and persist locally.
+- Studio panels form a saved, resizable split tree with no fixed dock count or tab groups. Drag a panel onto another to stack it vertically, or use an edge to split; Art has an independent Canvas/Layers/Tool Options workspace.
+- Proposals and project history appear in the History & Activity dock when populated. Reduced-motion preferences are respected.
+- Audio tools provide deterministic, editable MIDI templates and rule-based chords; audio rendering and composition are not available.
+- Ollama and LM Studio profiles support text inference for Art prompt refinement, not image/audio generation or reference analysis.
+- The frontend uses same-origin HTTP and WebSocket requests by default. Image/audio generation requires a connected backend WebSocket.
 
 > **Capability status:** Project sharing/authorization, reference-conditioned image generation, audio-reference analysis/MIDI extraction, and training are not implemented. Audio composition currently returns an explicit unavailable error; no placeholder output is reported as generated audio.
 
@@ -92,19 +91,12 @@ artifex-studio/
 
 ### Core and extension boundaries
 
-- `frontend/src/core` owns the extension contract/host, project persistence,
-  shared project-reference workflows, settings, reusable controls, layout, and
-  error boundaries, plus modality-neutral hooks and UI.
-- `frontend/src/features/art` and `frontend/src/features/audio` own their
-  views, controls, tool lookups, hooks, state defaults, and modality-specific
-  proposal/analysis handlers. Art also owns its AI image-tool panel. Each
-  publishes a typed manifest; Core dispatches through the contract rather than
-  branching on image or audio state.
-- `frontend/src/main.tsx` is the composition root. It registers the application
-  extensions before initializing Core; Core does not import Art or Audio.
-- Shared layout uses the configurable spacing/density tokens. Dock headers are
-  32px high; collapsed rail width fits its icon and vertical label. Default side
-  widths are 264px/224px, while saved custom widths are preserved.
+- `frontend/src/core` owns the extension contract/host, project persistence, shared project-reference workflows, settings, reusable controls, layout, and error boundaries, plus modality-neutral hooks and UI.
+- `frontend/src/features/art` and `frontend/src/features/audio` own their views, controls, tool lookups, hooks, state defaults, and modality-specific proposal/analysis handlers. Art's controls own the in-app image-generation workflow. The backend `/api/tools` manifest/call contract is for external agents and advertises only implemented tools; it is not a second Art UI. Core dispatches through typed extension contracts rather than branching on image or audio state.
+- `frontend/src/main.tsx` is the composition root. It registers the application extensions before initializing Core; Core does not import Art or Audio.
+- Shared layout uses configurable spacing/density tokens. The Core dock workspace stores panel leaves and horizontal/vertical splits, migrates prior zone layouts, and removes empty split nodes when panels move.
+- Core owns language selection, locale metadata, fallback, and shared strings. Art and Audio contribute editor-specific locale resources from their feature directories through the extension contract.
+- Core and extension locale files use separate English schemas. Other locales may be partial and fall back to English; `npm run check:locales` validates each schema and rejects duplicate keys, unknown paths, unsupported locale codes, and non-string translations.
 
 ## Development
 
@@ -130,16 +122,17 @@ Run from the repository root after setting up the project virtual environment:
 
 ```powershell
 # Windows
-.\.venv\Scripts\python.exe -m compileall -q backend
-.\.venv\Scripts\python.exe -m pytest backend\tests
+Push-Location backend
+..\.venv\Scripts\python.exe -m compileall -q .
+..\.venv\Scripts\python.exe -m pytest tests
+Pop-Location
 npm --prefix frontend ci
 npm --prefix frontend run build
 ```
 
 ```bash
 # macOS/Linux
-./.venv/bin/python -m compileall -q backend
-./.venv/bin/python -m pytest backend/tests
+(cd backend && ../.venv/bin/python -m compileall -q . && ../.venv/bin/python -m pytest tests)
 npm --prefix frontend ci
 npm --prefix frontend run build
 ```

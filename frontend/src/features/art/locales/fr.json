@@ -1,0 +1,57 @@
+{
+  "title": "Éditeur d'Images",
+  "tools": {
+    "brush": "Pinceau",
+    "eraser": "Gomme",
+    "fill": "Remplir",
+    "crop": "Rogner",
+    "transform": "Transformer",
+    "select": "Sélectionner"
+  },
+  "layers": {
+    "title": "Couches",
+    "add": "Ajouter Couche",
+    "delete": "Supprimer Couche",
+    "duplicate": "Dupliquer Couche",
+    "moveUp": "Déplacer vers le Haut",
+    "moveDown": "Déplacer vers le Bas",
+    "visibility": "Basculer Visibilité",
+    "opacity": "Opacité",
+    "merge": "Fusionner Couches",
+    "select": "Sélectionner",
+    "selectMultiple": "Sélectionner Multiples",
+    "noLayers": "Aucune Couche",
+    "stroke": "Trace",
+    "layer": "Couche",
+    "image": "Image"
+  },
+  "generation": {
+    "title": "Génération IA",
+    "prompt": "Prompt",
+    "generate": "Générer",
+    "cancel": "Annuler",
+    "regenerate": "Régénérer",
+    "style": "Style",
+    "quality": "Qualité",
+    "size": "Taille"
+  },
+  "export": {
+    "title": "Exporter Image",
+    "format": "Format",
+    "png": "PNG",
+    "jpeg": "JPEG",
+    "gif": "GIF",
+    "svg": "SVG",
+    "webp": "WebP",
+    "quality": "Qualité",
+    "scale": "Échelle",
+    "background": "Arrière-plan",
+    "transparent": "Transparent",
+    "white": "Blanc",
+    "black": "Noir",
+    "custom": "Personnalisé",
+    "download": "Télécharger",
+    "preview": "Aperçu"
+  },
+  "navigationLabel": "Studio d'Art"
+}

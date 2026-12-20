@@ -7,9 +7,16 @@ export interface ExtensionProposal {
   [key: string]: unknown
 }
 
+export interface ExtensionLocalization {
+  namespace: string
+  nameKey: string
+  resources: Readonly<Record<string, Record<string, unknown>>>
+}
+
 export interface StudioExtension {
   id: string
   name: string
+  localization?: ExtensionLocalization
   icon: ComponentType<{ size?: string | number; className?: string }>
   primaryView: ComponentType
   sidebarControls: ComponentType
@@ -34,6 +41,7 @@ export function createExtensionRegistry(
 
   const ids = new Set<string>()
   const stateKeys = new Set<string>()
+  const localizationNamespaces = new Set<string>()
   for (const extension of extensions) {
     if (!extension.id.trim() || !extension.name.trim() || !extension.stateKey.trim()) {
       throw new Error('Studio extensions require non-empty IDs, names, and state keys.')
@@ -43,6 +51,16 @@ export function createExtensionRegistry(
     }
     if (stateKeys.has(extension.stateKey)) {
       throw new Error(`Studio extension state key '${extension.stateKey}' is registered more than once.`)
+    }
+    if (extension.localization) {
+      const { namespace, nameKey, resources } = extension.localization
+      if (!namespace.trim() || !nameKey.trim() || localizationNamespaces.has(namespace)) {
+        throw new Error(`Studio extension '${extension.id}' has an invalid or duplicate localization namespace.`)
+      }
+      if (typeof resources.en?.[nameKey] !== 'string') {
+        throw new Error(`Studio extension '${extension.id}' is missing its English '${nameKey}' localization.`)
+      }
+      localizationNamespaces.add(namespace)
     }
     if (
       extension.initialState !== undefined &&

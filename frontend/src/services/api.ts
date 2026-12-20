@@ -1,4 +1,5 @@
 import axios, { type AxiosRequestConfig } from 'axios';
+import { ApiErrorHandler } from '../utils/apiErrorHandler';
 import type {
   ArtGenerationRequest,
   AssetCandidateRecord,
@@ -58,7 +59,7 @@ const textGenerationClient = axios.create({
 projectsClient.interceptors.response.use(
   (response) => response,
   (error) => {
-    console.error('Project API Error:', error.response?.data || error.message);
+    ApiErrorHandler.logError(error, 'Project API');
     return Promise.reject(error);
   },
 );
@@ -80,15 +81,7 @@ apiTransport.interceptors.response.use(
     return response;
   },
   (error) => {
-    console.error('API Error:', error.response?.data || error.message);
-    
-    if (error.response?.status === 401) {
-      // Handle authentication if needed
-      console.error('Unauthorized access');
-    } else if (error.response?.status >= 500) {
-      console.error('Server error');
-    }
-    
+    ApiErrorHandler.logError(error);
     return Promise.reject(error);
   }
 );
@@ -352,16 +345,6 @@ export const audioApi = {
   saveAudio: (data: any) => api.post('/api/audio/save', data),
   loadAudio: (id: string) => api.get(`/api/audio/load/${id}`),
   deleteAudio: (id: string) => api.delete(`/api/audio/delete/${id}`),
-};
-
-// Tools API for external/in-app AI agents
-export const toolsApi = {
-  getManifest: () => api.get<{ protocol_version: string; tools: any[] }>('/api/tools/manifest'),
-  callTool: (toolName: string, args: Record<string, any>) => 
-    api.post<{ tool_name: string; status: string; result: any; error?: string }>('/api/tools/call', {
-      tool_name: toolName,
-      arguments: args
-    }),
 };
 
 export default api;

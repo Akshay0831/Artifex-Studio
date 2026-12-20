@@ -1,10 +1,14 @@
 import pytest
+from fastapi.testclient import TestClient
+from app import app
 
 from ai_models.multimodal import (
     AgenticAI,
     MultimodalGenerationUnavailableError,
     MultimodalManager,
 )
+
+client = TestClient(app)
 
 
 def test_cross_modal_generation_is_reported_as_unavailable():
@@ -15,6 +19,14 @@ def test_cross_modal_generation_is_reported_as_unavailable():
 
     with pytest.raises(MultimodalGenerationUnavailableError, match="not implemented"):
         manager.GetImageFromAudio("encoded-audio", "abstract image")
+
+
+def test_agent_manifest_excludes_unimplemented_image_and_audio_tools():
+    response = client.get("/api/tools/manifest")
+
+    assert response.status_code == 200
+    names = {tool["name"] for tool in response.json()["tools"]}
+    assert names == {"image.generate"}
 
 
 @pytest.mark.asyncio

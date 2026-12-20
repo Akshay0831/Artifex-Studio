@@ -30,9 +30,11 @@ def test_inpaint_route_returns_not_implemented():
     )
 
     assert response.status_code == 501
-    assert response.json()["detail"] == (
-        "Image inpainting is not implemented for the configured backends."
-    )
+    error = response.json()["error"]
+    assert error["type"] == "internal_error"
+    assert error["message"] == "The server could not complete this request."
+    assert error["request_id"] == response.headers["X-Request-ID"]
+    assert "Image inpainting is not implemented" not in response.text
 
 
 def test_art_route_validates_and_forwards_palette_options(monkeypatch):
@@ -134,10 +136,12 @@ def test_art_service_applies_palette_to_generated_result(monkeypatch):
 
 def test_single_diffusers_generation_applies_model_specific_steps(monkeypatch):
     received_steps = []
+    received_dimensions = []
 
     class FakePipeline:
         def __call__(self, **kwargs):
             received_steps.append(kwargs["num_inference_steps"])
+            received_dimensions.append((kwargs.get("width"), kwargs.get("height")))
             return SimpleNamespace(images=[Image.new("RGB", (1, 1))])
 
     monkeypatch.setattr(
@@ -151,6 +155,7 @@ def test_single_diffusers_generation_applies_model_specific_steps(monkeypatch):
         (ModelType.SDXL, {"fast_mode": True}),
         (ModelType.FLUX, {"ultra_detail": True}),
         (ModelType.SDXL, {"ultra_detail": True}),
+        (ModelType.SDXL, {"width": 512, "height": 256}),
     ):
         result = asyncio.run(
             art_service._generate_local(
@@ -162,7 +167,29 @@ def test_single_diffusers_generation_applies_model_specific_steps(monkeypatch):
         )
         assert result["image_base64"]
 
-    assert received_steps == [15, 45, 30]
+    assert received_steps == [15, 45, 30, 30]
+    assert received_dimensions == [(None, None), (None, None), (None, None), (512, 256)]
+
+
+def test_diffusers_generation_dimensions_require_supported_sizes():
+    assert art_service._resolve_generation_dimensions({"width": 512, "height": 256}) == (
+        512,
+        256,
+    )
+    assert art_service._resolve_generation_dimensions({}) is None
+
+    for dimensions in (
+        {"width": 512},
+        {"width": 513, "height": 256},
+        {"width": 32, "height": 256},
+        {"width": 4096, "height": 256},
+    ):
+        try:
+            art_service._resolve_generation_dimensions(dimensions)
+        except ValueError as error:
+            assert "divisible by 8" in str(error)
+        else:
+            raise AssertionError(f"Expected invalid dimensions to fail: {dimensions}")
 
 
 def test_art_service_routes_explicit_comfy_provider(monkeypatch):

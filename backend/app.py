@@ -2,6 +2,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, WebSocket, HTTPException
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import Request
 from config.config import Settings
 settings = Settings()
@@ -23,12 +24,17 @@ from utils.monitoring import (
     health_monitor,
     get_monitoring_data,
     LoggingMiddleware,
-    REQUESTS_CACHE
+    REQUESTS_CACHE,
+    get_request_id,
 )
 from utils.error_handling import (
     custom_exception_handler
 )
-from utils.api_error_handler import APIError, create_error_response as create_api_error_response
+from utils.api_error_handler import (
+    APIError,
+    create_error_response as create_api_error_response,
+    handle_http_exceptions,
+)
 from utils.monitoring import LoggingMiddleware, health_monitor, REQUESTS_CACHE
 from fastapi.middleware.cors import CORSMiddleware
 from pathlib import Path
@@ -93,9 +99,18 @@ app.add_middleware(LoggingMiddleware)
 
 # Add global error handler
 app.add_exception_handler(Exception, custom_exception_handler)
+app.add_exception_handler(StarletteHTTPException, handle_http_exceptions)
 
 async def api_error_exception_handler(request: Request, exc: APIError):
-    return create_api_error_response(exc)
+    if exc.status_code >= 500:
+        logger.error(
+            "API failure [%s] %s %s type=%s",
+            get_request_id(request),
+            request.method,
+            request.url.path,
+            exc.error_type,
+        )
+    return create_api_error_response(exc, request)
 
 app.add_exception_handler(APIError, api_error_exception_handler)
 

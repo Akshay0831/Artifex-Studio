@@ -63,7 +63,7 @@ const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({
         </Button>
         
         {isOpen && (
-          <div className={`absolute z-50 mt-2 w-52 overflow-hidden rounded-lg border border-studio-border bg-studio-panel text-studio-text shadow-lg ${
+          <div className={`absolute z-50 mt-2 max-h-[calc(100vh-16rem)] w-52 overflow-y-auto overscroll-contain rounded-lg border border-studio-border bg-studio-panel text-studio-text shadow-lg ${
             isRTL ? 'right-0' : 'left-0'
           }`}>
             {supportedLanguages.map((lang) => (

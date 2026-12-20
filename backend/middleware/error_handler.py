@@ -2,13 +2,13 @@
 
 import logging
 import time
-import traceback
 from datetime import datetime, timezone
 from fastapi import Request, HTTPException, status
 from fastapi.responses import JSONResponse
 from starlette.responses import Response
 from starlette.middleware.base import BaseHTTPMiddleware
 import asyncio
+from utils.monitoring import get_request_id
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +23,7 @@ class ErrorHandlerMiddleware(BaseHTTPMiddleware):
     
     async def dispatch(self, request: Request, call_next) -> Response:
         """Process each request with error handling"""
+        request_id = get_request_id(request)
         try:
             for attempt in range(self.max_retries):
                 try:
@@ -34,34 +35,56 @@ class ErrorHandlerMiddleware(BaseHTTPMiddleware):
             raise RuntimeError("Request retry loop ended without a response")
             
         except HTTPException as e:
-            # Already processed HTTP exception
+            headers = dict(e.headers or {})
+            headers["X-Request-ID"] = request_id
+            if e.status_code >= 500:
+                logger.error(
+                    "HTTP server failure [%s] %s %s status=%s",
+                    request_id,
+                    request.method,
+                    request.url.path,
+                    e.status_code,
+                )
+                return JSONResponse(
+                    status_code=e.status_code,
+                    content={
+                        "error": "The server could not complete this request.",
+                        "type": "internal_error",
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                        "request_id": request_id,
+                    },
+                    headers=headers,
+                )
             return JSONResponse(
                 status_code=e.status_code,
-                content={"error": e.detail, "type": "http_exception"}
+                content={"error": e.detail, "type": "http_exception"},
+                headers=headers,
             )
         except Exception as e:
-            # Log and return generic error
-            logger.error(f"Unhandled exception: {str(e)}")
-            logger.debug(f"Traceback: {traceback.format_exc()}")
+            logger.error(
+                "Unhandled exception [%s] %s %s",
+                request_id,
+                request.method,
+                request.url.path,
+                exc_info=(type(e), e, e.__traceback__),
+            )
             
             return JSONResponse(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 content={
-                    "error": "Internal server error",
+                    "error": "The server could not complete this request.",
                     "type": "internal_error",
-                    "detail": str(e),
-                    "timestamp": datetime.now(timezone.utc).isoformat()
-                }
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "request_id": request_id,
+                },
+                headers={"X-Request-ID": request_id},
             )
 
 class RequestLoggerMiddleware(BaseHTTPMiddleware):
     """Middleware to log all requests for monitoring"""
     
     async def dispatch(self, request: Request, call_next):
-        from uuid import uuid4
-        
-        request_id = str(uuid4())
-        request.state.request_id = request_id
+        request_id = get_request_id(request)
         
         start_time = time.time()
         

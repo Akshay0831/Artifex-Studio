@@ -3,6 +3,7 @@ import time
 import json
 from functools import wraps
 from typing import Callable, Any, Dict, Optional
+from uuid import uuid4
 from fastapi import Request, Response
 from starlette.middleware.base import BaseHTTPMiddleware
 from fastapi.responses import JSONResponse
@@ -104,15 +105,24 @@ def log_request_response(func: Callable) -> Callable:
     return wrapper
 
 
+def get_request_id(request: Request) -> str:
+    request_id = getattr(request.state, "request_id", None)
+    if not isinstance(request_id, str) or not request_id:
+        request_id = uuid4().hex
+        request.state.request_id = request_id
+    return request_id
+
+
 class LoggingMiddleware(BaseHTTPMiddleware):
     """Middleware to log all HTTP requests and responses."""
 
     async def dispatch(self, request: Request, call_next: Callable) -> Response:
         start_time = time.time()
+        request_id = get_request_id(request)
         
         # Log request
         logger.info(
-            f"HTTP {request.method} {request.url.path} "
+            f"[{request_id}] HTTP {request.method} {request.url.path} "
             f"- Client: {request.client.host if request.client else 'N/A'}"
         )
 
@@ -122,13 +132,14 @@ class LoggingMiddleware(BaseHTTPMiddleware):
         # Log response
         duration = time.time() - start_time
         logger.info(
-            f"HTTP {request.method} {request.url.path} "
+            f"[{request_id}] HTTP {request.method} {request.url.path} "
             f"- Status: {response.status_code} "
             f"- Response Time: {duration:.2f}s"
         )
 
         # Add custom headers
         response.headers["X-Response-Time"] = f"{duration:.2f}s"
+        response.headers["X-Request-ID"] = request_id
 
         return response
 

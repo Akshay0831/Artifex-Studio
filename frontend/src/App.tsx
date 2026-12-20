@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { useTranslation } from 'react-i18next'
 import { Activity, Settings, HelpCircle, History, Palette, X } from 'lucide-react'
 import { Toaster } from 'react-hot-toast'
 import LanguageSwitcher from './components/LanguageSwitcher'
@@ -17,13 +18,28 @@ import { KeyboardShortcutsHelp } from './core/KeyboardShortcutsHelp'
 import { COMMON_SHORTCUTS, useKeyboardShortcuts } from './core/KeyboardShortcuts'
 import { MaterialButton } from './components/common/MaterialButton'
 import { ThemeCustomizationPanel } from './components/ThemeCustomizationPanel'
-import { DockWorkspace } from './components/layout/DockWorkspace'
+import { DockWorkspace, type DockLayoutNode } from './components/layout/DockWorkspace'
 
 interface AppProps {
   extensions: readonly StudioExtension[]
 }
 
+const DEFAULT_APP_LAYOUT: DockLayoutNode = {
+  kind: 'split',
+  axis: 'horizontal',
+  ratio: 0.22,
+  first: { kind: 'panel', panelId: 'controls' },
+  second: {
+    kind: 'split',
+    axis: 'horizontal',
+    ratio: 0.76,
+    first: { kind: 'panel', panelId: 'editor' },
+    second: { kind: 'panel', panelId: 'history' },
+  },
+}
+
 function InnerApp({ extensions }: AppProps) {
+  const { t } = useTranslation()
   const {
     connected,
     metrics,
@@ -44,6 +60,12 @@ function InnerApp({ extensions }: AppProps) {
   const [showThemePanel, setShowThemePanel] = useState(false)
 
   const activeExt = extensions.find(extension => extension.id === activeExtId) || extensions[0]
+  const getExtensionName = (extension: StudioExtension) => extension.localization
+    ? t(extension.localization.nameKey, {
+      ns: extension.localization.namespace,
+      defaultValue: extension.name,
+    })
+    : extension.name
   const vram = metrics?.vram
 
   // Initialize keyboard shortcuts
@@ -169,7 +191,7 @@ function InnerApp({ extensions }: AppProps) {
               key={ext.id}
               onClick={() => setActiveExtId(ext.id)}
               className={`p-2 rounded-lg transition-all ${activeExtId === ext.id ? 'bg-studio-accent text-white shadow-lg' : 'text-studio-text-dim hover:text-studio-text hover:bg-studio-hover'}`}
-              title={ext.name}
+              title={getExtensionName(ext)}
             >
               <ext.icon size={20} />
             </button>
@@ -211,13 +233,12 @@ function InnerApp({ extensions }: AppProps) {
             </div>
           )}
           <DockWorkspace
-            collapsedByDefault={['left', 'right']}
+            defaultLayout={DEFAULT_APP_LAYOUT}
             panels={[
               {
                 id: 'controls',
-                title: `${activeExt.name} Controls`,
+                title: `${getExtensionName(activeExt)} Controls`,
                 icon: activeExt.icon,
-                defaultZone: 'left',
                 content: (
                   <StudioErrorBoundary key={`${activeExt.id}-controls`}>
                     <activeExt.sidebarControls />
@@ -226,9 +247,8 @@ function InnerApp({ extensions }: AppProps) {
               },
               {
                 id: 'editor',
-                title: `${activeExt.name} Editor`,
+                title: `${getExtensionName(activeExt)} Editor`,
                 icon: activeExt.icon,
-                defaultZone: 'center',
                 content: (
                   <StudioErrorBoundary key={activeExt.id}>
                     <activeExt.primaryView />
@@ -239,12 +259,10 @@ function InnerApp({ extensions }: AppProps) {
                 id: 'history',
                 title: 'History & Activity',
                 icon: History,
-                defaultZone: 'right',
                 attentionKey: activityAttentionKey,
                 content: (
                   <ChatPanel
                     activeExtension={activeExt}
-                    onOpenProfiles={() => setActiveExtId('api-keys')}
                     onProposalAdded={setActivityAttentionKey}
                   />
                 ),
