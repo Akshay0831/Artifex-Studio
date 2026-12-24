@@ -1,12 +1,19 @@
+from contextlib import asynccontextmanager
 from fastapi import FastAPI, WebSocket, HTTPException
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import Request
-from fastapi.exceptions import RequestValidationError
-from pydantic import ValidationError
 from config.config import Settings
 settings = Settings()
 from routes import art, audio, backup, scaling, config, api_management_router, projects_router, exports_router, templates_router
+from routes.scaling.scaling import (
+    shutdown_event as shutdown_scaling_components,
+    startup_event as startup_scaling_components,
+)
+from routes.plugins import plugins as plugins_router
+from services.plugin_registry import plugin_registry
+from routes.ai_tools import router as ai_tools_router
 from routes.generation import generation_router
 from api.image_processing import router as image_processing_router
 from inference_dispatcher import dispatcher
@@ -17,14 +24,17 @@ from utils.monitoring import (
     health_monitor,
     get_monitoring_data,
     LoggingMiddleware,
-    REQUESTS_CACHE
+    REQUESTS_CACHE,
+    get_request_id,
 )
 from utils.error_handling import (
-    custom_exception_handler,
-    create_error_response
+    custom_exception_handler
 )
-from utils.api_error_handler import APIError, create_error_response as create_api_error_response
-from utils.rate_limiter import rate_limit_middleware
+from utils.api_error_handler import (
+    APIError,
+    create_error_response as create_api_error_response,
+    handle_http_exceptions,
+)
 from utils.monitoring import LoggingMiddleware, health_monitor, REQUESTS_CACHE
 from fastapi.middleware.cors import CORSMiddleware
 from pathlib import Path
@@ -33,6 +43,7 @@ import os
 import asyncio
 import logging
 import sys
+import importlib.util
 
 APP_VERSION = os.getenv("ARTIFEX_VERSION", "0.1.0-alpha")
 
@@ -47,13 +58,40 @@ logging.basicConfig(
 )
 logger = logging.getLogger("studio.backend.app")
 
+plugin_registry.register_trusted_entrypoint(
+    "generation_provider",
+    ["generation_provider"],
+    "1.0.0",
+)
+
+@asynccontextmanager
+async def app_lifespan(_app: FastAPI):
+    if not websocket_protocol_available():
+        logger.error(
+            "WebSocket transport is unavailable. Install backend requirements; "
+            "generation requires a WebSocket protocol implementation."
+        )
+    await startup_scaling_components()
+    status_task = asyncio.create_task(broadcast_status_loop())
+    try:
+        yield
+    finally:
+        status_task.cancel()
+        try:
+            await status_task
+        except asyncio.CancelledError:
+            pass
+        await shutdown_scaling_components()
+
+
 app = FastAPI(
     title="Unified Editing Studio API",
     description="Interactive backend for real-time sprite and music generation",
     version=APP_VERSION,
     docs_url="/docs",
     redoc_url="/redoc",
-    openapi_url="/openapi.json"
+    openapi_url="/openapi.json",
+    lifespan=app_lifespan,
 )
 
 # Add middleware in order
@@ -61,16 +99,32 @@ app.add_middleware(LoggingMiddleware)
 
 # Add global error handler
 app.add_exception_handler(Exception, custom_exception_handler)
+app.add_exception_handler(StarletteHTTPException, handle_http_exceptions)
 
 async def api_error_exception_handler(request: Request, exc: APIError):
-    return create_api_error_response(exc)
+    if exc.status_code >= 500:
+        logger.error(
+            "API failure [%s] %s %s type=%s",
+            get_request_id(request),
+            request.method,
+            request.url.path,
+            exc.error_type,
+        )
+    return create_api_error_response(exc, request)
 
 app.add_exception_handler(APIError, api_error_exception_handler)
 
 # CORS Configuration
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://localhost:3000", "http://localhost:3002", "http://127.0.0.1:8001", "http://127.0.0.1:8000"],
+    allow_origins=[
+        "http://localhost:5173",
+        "http://localhost:3000",
+        "http://localhost:3002",
+        "http://127.0.0.1:3000",
+        "http://127.0.0.1:8001",
+        "http://127.0.0.1:8000",
+    ],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -93,10 +147,6 @@ async def broadcast_status_loop():
             pass
         await asyncio.sleep(5)
 
-@app.on_event("startup")
-async def startup_event():
-    asyncio.create_task(broadcast_status_loop())
-
 app.include_router(art.router, prefix="/api")
 app.include_router(audio.router, prefix="/api")
 app.include_router(backup.router, prefix="/api")
@@ -108,6 +158,8 @@ app.include_router(image_processing_router, prefix="/api")
 app.include_router(projects_router, prefix="/api")
 app.include_router(exports_router, prefix="/api")
 app.include_router(templates_router, prefix="/api")
+app.include_router(ai_tools_router, prefix="/api")
+app.include_router(plugins_router.router, prefix="/api")
 
 
 
@@ -126,6 +178,12 @@ FRONTEND_ASSETS = FRONTEND_DIST / "assets"
 
 start_time = time.time()
 
+def websocket_protocol_available() -> bool:
+    return any(
+        importlib.util.find_spec(module) is not None
+        for module in ("websockets", "wsproto")
+    )
+
 @app.get("/api/health")
 async def health_check():
     """Health check endpoint with comprehensive system status."""
@@ -133,6 +191,7 @@ async def health_check():
 
     health_data = {
         "status": "ok",
+        "websocket_available": websocket_protocol_available(),
         "gpu_available": dispatcher.local_gpu_type is not None,
         "gpu_type": dispatcher.local_gpu_type,
         "vram": get_vram_info(),

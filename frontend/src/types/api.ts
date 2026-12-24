@@ -2,10 +2,12 @@ export interface ApiProfile {
   id: string
   name: string
   api_key: string
-  api_type: 'replicate' | 'runpod' | 'openai'
+  api_type: 'replicate' | 'runpod' | 'openai' | 'ollama' | 'lm_studio'
+  base_url?: string | null
   is_active: boolean
   models: string[]
   default_model: string | null
+  temperature?: number
   rate_limit: number
   usage_count: number
   last_used: string | null
@@ -58,12 +60,16 @@ export interface GenerationRequest {
   prompt: string
   model: string
   api_profile?: string
+  api_profile_id?: string
+  generation_type?: 'image' | 'audio' | 'text'
   negative_prompt?: string
   steps?: number
   cfg?: number
   size?: string
   batch_size?: number
   seed?: number
+  temperature?: number
+  system_prompt?: string
 }
 
 export interface GenerationResponse {
@@ -73,12 +79,22 @@ export interface GenerationResponse {
   error?: string
   progress: number
   estimated_time?: number
-  api_used: string
-  model_used: string
-  cost?: number
-  metadata?: {
-    [key: string]: any
-  }
+  api_profile_id?: string
+  model: string
+  prompt: string
+  timestamp: string
+}
+
+export interface LocalModelOption {
+  id: string
+  name: string
+  type: 'text'
+}
+
+export interface LocalModelDiscoveryResponse {
+  api_type: 'ollama' | 'lm_studio'
+  capabilities: string[]
+  models: LocalModelOption[]
 }
 
 export type ReferenceRole = 'style' | 'composition' | 'subject' | 'palette'
@@ -90,6 +106,20 @@ export interface ImagePaletteSettings {
   max_colors: number | null
   dither: boolean
   preserve_alpha: boolean
+  source_reference?: ImagePaletteSourceReference | null
+}
+
+export interface ImagePaletteSourceReference {
+  project_id: string
+  reference_id: string
+  sha256: string
+  original_filename: string
+}
+
+export interface ExtractedReferencePalette {
+  source_reference: ImagePaletteSourceReference
+  max_colors: number
+  colors: string[]
 }
 
 export interface ArtGenerationRequest {
@@ -124,6 +154,104 @@ export interface StudioProject {
   config: Record<string, unknown>
   created_at: number
   updated_at: number
+}
+
+export interface PluginCapability {
+  capability_id: string;
+  contract_version: string;
+  backend_entrypoint_id?: string;
+  frontend_entrypoint_id?: string;
+}
+
+export interface PluginManifest {
+  schema_version: 1;
+  plugin_id: string;
+  name: string;
+  version: string;
+  author: string;
+  license: string;
+  compatible_contract_versions: string[];
+  capabilities: PluginCapability[];
+  permissions: string[];
+  config_schema: Record<string, unknown>;
+  dependencies: string[];
+  sandbox: 'none' | 'worker' | 'process';
+  process_boundary: 'same_process' | 'worker' | 'subprocess';
+  backend_entrypoint_id?: string;
+  frontend_entrypoint_id?: string;
+}
+
+export type AssetChannelRole =
+  | 'base_rgb'
+  | 'primary'
+  | 'secondary'
+  | 'tertiary'
+  | 'depth'
+  | 'normal'
+  | 'alpha'
+
+export interface CandidateValidationCheck {
+  check_id:
+    | 'candidate_configuration'
+    | 'required_channels'
+    | 'slot_geometry'
+    | 'color_masks'
+    | 'alpha_channel'
+    | 'depth_map'
+    | 'normal_map'
+  status: 'passed' | 'failed' | 'skipped'
+  message: string
+}
+
+export interface CandidateValidationReport {
+  schema_version: 1
+  candidate_checksum: string
+  result: 'passed' | 'failed'
+  checks: CandidateValidationCheck[]
+}
+
+export interface AssetCandidateRecord {
+  candidate_id: string
+  part_id: string
+  variant_id?: string | null
+  provider_recipe_id: string
+  checksum: string
+  status: 'pending' | 'approved' | 'rejected'
+  reason?: string | null
+  validation_report?: CandidateValidationReport | null
+  reviewed_at?: number | null
+}
+
+export interface CandidateValidationRequest {
+  schema_version: 1
+  candidate_id: string
+  part_id: string
+  variant_id?: string | null
+  provider_recipe_id: string
+  assets: Partial<Record<AssetChannelRole, string>> & { base_rgb: string }
+}
+
+export interface CandidateDecisionRequest {
+  action: 'approve' | 'reject'
+  reason?: string | null
+}
+
+export interface AssetReviewState {
+  schema_version: 1
+  review_id: string
+  candidates: AssetCandidateRecord[]
+}
+
+export interface AssetPipelineProjectState {
+  schema_version: 1
+  asset_pack?: Record<string, unknown> | null;
+  style_profile?: Record<string, unknown> | null;
+  rig_recipe?: Record<string, unknown> | null;
+  variant_set?: Record<string, unknown> | null;
+  channel_profile?: Record<string, unknown> | null;
+  palette?: Record<string, unknown> | null;
+  provider_recipes?: Array<Record<string, unknown>>;
+  review_state?: AssetReviewState | null;
 }
 
 export interface ProjectReference {

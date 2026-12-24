@@ -1,16 +1,29 @@
 import { useCallback } from 'react';
+import * as Y from 'yjs';
 import { useStudioStore } from './useStudioStore';
+import type { ExtensionProposal } from './extensions/registry';
+
+function isExtensionProposal(value: unknown): value is ExtensionProposal {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value) &&
+    'type' in value &&
+    typeof value.type === 'string'
+  );
+}
+
+function getProposalMap(yExperimental: Y.Map<any>): Y.Map<unknown> {
+  const proposals = yExperimental.get('proposals');
+  if (!(proposals instanceof Y.Map)) {
+    throw new Error('The project proposal store is unavailable.');
+  }
+  return proposals;
+}
 
 // Hook for managing isolated worktrees.
 export const useWorktree = () => {
-  const { 
-    yDoc, 
-    yImage, 
-    yAudio, 
-    yExperimental, 
-    yReviewMode, 
-    sendMessage 
-  } = useStudioStore();
+  const { yDoc, extensions, featureMaps, yExperimental, yReviewMode } = useStudioStore();
 
   const isReviewMode = yReviewMode.get('active') as boolean;
 
@@ -29,47 +42,58 @@ export const useWorktree = () => {
   }, [yDoc, yReviewMode, yExperimental]);
 
   const commitProposal = useCallback((proposalId: string) => {
-    const proposals = yExperimental.get('proposals') as any;
+    const proposals = getProposalMap(yExperimental);
     const proposal = proposals.get(proposalId);
-    
-    if (!proposal) return;
+    if (!isExtensionProposal(proposal)) {
+      throw new Error(`Proposal '${proposalId}' is missing or invalid.`);
+    }
 
     yDoc.transact(() => {
-      if (proposal.type === 'image_inpaint' || proposal.type === 'image_generate') {
-        yImage.set('baseImageData', proposal.data);
-      } else if (proposal.type === 'audio_layer') {
-        const layers = [...(yAudio.get('layers') as any[])];
-        const layerIdx = layers.findIndex(l => l.name === proposal.layerName);
-        if (layerIdx !== -1) {
-          layers[layerIdx] = { ...layers[layerIdx], lastResultUrl: proposal.data };
-          yAudio.set('layers', layers);
-        }
+      const candidates = proposal.extensionId
+        ? extensions.filter(extension => extension.id === proposal.extensionId)
+        : extensions;
+      const handled = candidates.some(extension =>
+        extension.applyProposal?.(proposal, featureMaps[extension.stateKey]) === true,
+      );
+      if (!handled) {
+        throw new Error(`No extension could apply proposal '${proposalId}'.`);
       }
-      
-      // Cleanup
+
       proposals.delete(proposalId);
       endReview();
     });
-
-    sendMessage({
-      type: 'commit_proposal',
-      proposal_id: proposalId
-    });
-  }, [yDoc, yImage, yAudio, yExperimental, endReview, sendMessage]);
+  }, [yDoc, extensions, featureMaps, yExperimental, endReview]);
 
   const discardProposal = useCallback((proposalId: string) => {
-    const proposals = yExperimental.get('proposals') as any;
+    const proposals = getProposalMap(yExperimental);
     
     yDoc.transact(() => {
       proposals.delete(proposalId);
       endReview();
     });
+  }, [yDoc, yExperimental, endReview]);
 
-    sendMessage({
-      type: 'discard_proposal',
-      proposal_id: proposalId
-    });
-  }, [yDoc, yExperimental, endReview, sendMessage]);
+  const createProposal = useCallback((extensionId: string, type: string, data: string) => {
+    const extension = extensions.find(item => item.id === extensionId);
+    if (!extension?.applyProposal) {
+      throw new Error(`Extension '${extensionId}' cannot accept review proposals.`);
+    }
+    if (!type.trim() || !data) throw new Error('Proposal type and data are required.');
+
+    const proposals = getProposalMap(yExperimental);
+
+    const proposalId = `proposal-${crypto.randomUUID()}`;
+    const proposal: ExtensionProposal = {
+      extensionId,
+      type,
+      data,
+      confidence: 1,
+      timestamp: Date.now(),
+      source: 'ai_tool',
+    };
+    proposals.set(proposalId, proposal);
+    return proposalId;
+  }, [extensions, yExperimental]);
 
   return {
     isReviewMode,
@@ -78,6 +102,7 @@ export const useWorktree = () => {
     startReview,
     endReview,
     commitProposal,
-    discardProposal
+    discardProposal,
+    createProposal,
   };
 };

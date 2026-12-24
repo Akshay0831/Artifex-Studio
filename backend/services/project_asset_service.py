@@ -11,12 +11,22 @@ import zipfile
 from contextlib import contextmanager
 from pathlib import Path
 from pathlib import PurePosixPath
-from typing import Any, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Dict, Generator, List, Optional, Tuple
 from uuid import UUID, uuid4
 
 from PIL import Image, UnidentifiedImageError
+from pydantic import ValidationError
 
 from config.config import settings
+from models.asset_pipeline_schemas import (
+    AssetPipelineProjectStateV1,
+    CandidateDecisionRequestV1,
+    CandidateRecordV1,
+    CandidateValidationRequestV1,
+    ReviewStateV1,
+)
+from services.asset_review_service import AssetReviewError, asset_review_service
+from services.asset_pack_service import AssetPackError, asset_pack_service
 
 logger = logging.getLogger("studio.backend.services.project_asset_service")
 
@@ -45,6 +55,34 @@ class ProjectBundleInvalidError(ValueError):
     pass
 
 
+class ProjectEditorStateTooLargeError(ValueError):
+    pass
+
+
+class ProjectEditorStateInvalidError(ValueError):
+    pass
+
+
+class ProjectAssetPipelineStateTooLargeError(ValueError):
+    pass
+
+
+class ProjectAssetPipelineStateInvalidError(ValueError):
+    pass
+
+
+class ProjectAssetPipelineStateConflictError(ValueError):
+    pass
+
+
+class ProjectCandidateAssetsInvalidError(ValueError):
+    pass
+
+
+class ProjectCandidateAssetsTooLargeError(ValueError):
+    pass
+
+
 class ProjectAssetService:
     """Persists project metadata in SQLite and immutable media in project folders."""
 
@@ -61,7 +99,16 @@ class ProjectAssetService:
     }
     REFERENCE_ROLES = {"style", "composition", "subject", "palette"}
     MAX_BUNDLE_REFERENCES = 1000
-
+    MAX_BUNDLE_CANDIDATE_FILES = 4096 * 7
+    CANDIDATE_ASSET_ROLES = {
+        "base_rgb",
+        "primary",
+        "secondary",
+        "tertiary",
+        "depth",
+        "normal",
+        "alpha",
+    }
     def __init__(
         self,
         projects_path: str | Path,
@@ -70,6 +117,8 @@ class ProjectAssetService:
         max_image_pixels: int = 16_777_216,
         max_audio_seconds: int = 600,
         max_bundle_bytes: int = 512 * 1024 * 1024,
+        max_editor_state_bytes: int = 128 * 1024 * 1024,
+        max_asset_pipeline_state_bytes: int = 16 * 1024 * 1024,
     ):
         self.root = Path(projects_path).resolve()
         self.root.mkdir(parents=True, exist_ok=True)
@@ -79,6 +128,9 @@ class ProjectAssetService:
         self.max_image_pixels = max_image_pixels
         self.max_audio_seconds = max_audio_seconds
         self.max_bundle_bytes = max_bundle_bytes
+        self.max_candidate_asset_bytes = max_bundle_bytes
+        self.max_editor_state_bytes = max_editor_state_bytes
+        self.max_asset_pipeline_state_bytes = max_asset_pipeline_state_bytes
         self._initialize_database()
         self._recover_pending_deletions()
 
@@ -89,7 +141,7 @@ class ProjectAssetService:
         return connection
 
     @contextmanager
-    def _connection(self) -> Iterator[sqlite3.Connection]:
+    def _connection(self) -> Generator[sqlite3.Connection, None, None]:
         connection = self._connect()
         try:
             with connection:
@@ -125,6 +177,25 @@ class ProjectAssetService:
                     created_at REAL NOT NULL,
                     UNIQUE(project_id, id)
                 );
+                CREATE TABLE IF NOT EXISTS project_asset_pipeline_state (
+                    project_id TEXT PRIMARY KEY
+                        REFERENCES projects(id) ON DELETE CASCADE,
+                    schema_version INTEGER NOT NULL,
+                    state_json TEXT NOT NULL,
+                    sha256 TEXT NOT NULL,
+                    updated_at REAL NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS project_candidate_assets (
+                    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                    candidate_id TEXT NOT NULL,
+                    role TEXT NOT NULL,
+                    storage_id TEXT NOT NULL,
+                    size_bytes INTEGER NOT NULL,
+                    sha256 TEXT NOT NULL,
+                    PRIMARY KEY(project_id, candidate_id, role)
+                );
+                CREATE INDEX IF NOT EXISTS project_candidate_assets_storage
+                    ON project_candidate_assets(project_id, storage_id);
                 """
             )
 
@@ -142,6 +213,103 @@ class ProjectAssetService:
             raise ProjectNotFoundError("Project not found")
         return directory
 
+    def _candidate_asset_root(self, project_id: str) -> Path:
+        return self.project_directory(project_id) / "asset-pipeline" / "candidate-files"
+
+    def _candidate_asset_directory(self, project_id: str, storage_id: str) -> Path:
+        try:
+            storage_id = str(UUID(storage_id))
+        except (ValueError, TypeError, AttributeError) as error:
+            raise ProjectCandidateAssetsInvalidError(
+                "Candidate asset storage reference is invalid"
+            ) from error
+        root = self._candidate_asset_root(project_id).resolve()
+        directory = (root / storage_id).resolve()
+        if directory.parent != root:
+            raise ProjectCandidateAssetsInvalidError(
+                "Candidate asset storage reference is invalid"
+            )
+        return directory
+
+    def _stage_candidate_assets(
+        self, project_id: str, assets: Dict[str, bytes]
+    ) -> Tuple[str, Path]:
+        try:
+            asset_review_service._validate_raw_assets(assets)
+        except AssetReviewError as error:
+            raise ProjectCandidateAssetsInvalidError(error.message) from error
+        storage_id = str(uuid4())
+        root = self._candidate_asset_root(project_id)
+        root.mkdir(parents=True, exist_ok=True)
+        staged = root / f".stage-{storage_id}"
+        final = self._candidate_asset_directory(project_id, storage_id)
+        try:
+            staged.mkdir(exist_ok=False)
+            for role, data in assets.items():
+                with (staged / f"{role}.png").open("xb") as asset_file:
+                    asset_file.write(data)
+                    asset_file.flush()
+                    os.fsync(asset_file.fileno())
+            staged.rename(final)
+        except Exception:
+            self._remove_failed_creation(staged)
+            self._remove_failed_creation(final)
+            raise
+        return storage_id, final
+
+    def _candidate_record_from_state(
+        self,
+        connection: sqlite3.Connection,
+        project_id: str,
+        candidate_id: str,
+    ) -> CandidateRecordV1:
+        row = connection.execute(
+            """
+            SELECT schema_version, state_json, sha256
+            FROM project_asset_pipeline_state
+            WHERE project_id = ?
+            """,
+            (project_id,),
+        ).fetchone()
+        if row is None:
+            raise ProjectCandidateAssetsInvalidError(
+                "Candidate files require a persisted review record"
+            )
+        state_json = row["state_json"]
+        if (
+            row["schema_version"] != 1
+            or not isinstance(state_json, str)
+            or len(state_json.encode("utf-8")) > self.max_asset_pipeline_state_bytes
+            or hashlib.sha256(state_json.encode("utf-8")).hexdigest()
+            != row["sha256"]
+        ):
+            raise ProjectAssetPipelineStateInvalidError(
+                "Stored asset-pipeline state is invalid"
+            )
+        try:
+            state = AssetPipelineProjectStateV1.model_validate_json(state_json)
+        except (ValidationError, ValueError) as error:
+            raise ProjectAssetPipelineStateInvalidError(
+                "Stored asset-pipeline state is invalid"
+            ) from error
+        if state.review_state is None:
+            raise ProjectCandidateAssetsInvalidError(
+                "Candidate files require a persisted review record"
+            )
+        candidate = next(
+            (
+                record
+                for record in state.review_state.candidates
+                if record.candidate_id == candidate_id
+            ),
+            None,
+        )
+        if candidate is None:
+            raise ProjectCandidateAssetsInvalidError(
+                "Candidate files do not match a review record"
+            )
+        return candidate
+
     @staticmethod
     def _write_json_atomic(path: Path, value: Dict[str, Any]) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -151,6 +319,25 @@ class ProjectAssetService:
         try:
             with os.fdopen(descriptor, "w", encoding="utf-8") as file:
                 json.dump(value, file, ensure_ascii=False, indent=2)
+                file.flush()
+                os.fsync(file.fileno())
+            os.replace(temporary_name, path)
+        except Exception:
+            try:
+                os.unlink(temporary_name)
+            except FileNotFoundError:
+                pass
+            raise
+
+    @staticmethod
+    def _write_bytes_atomic(path: Path, value: bytes) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        descriptor, temporary_name = tempfile.mkstemp(
+            prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
+        )
+        try:
+            with os.fdopen(descriptor, "wb") as file:
+                file.write(value)
                 file.flush()
                 os.fsync(file.fileno())
             os.replace(temporary_name, path)
@@ -275,7 +462,10 @@ class ProjectAssetService:
             if not isinstance(config, dict):
                 raise ValueError(f"Legacy project config is invalid: {project_id}")
 
-            created_at = directory.stat().st_ctime
+            directory_stat = directory.stat()
+            created_at = getattr(directory_stat, "st_birthtime", None)
+            if created_at is None:
+                created_at = os.path.getctime(directory)
             project = {
                 "id": project_id,
                 "name": project_id,
@@ -434,6 +624,573 @@ class ProjectAssetService:
             project["tags"],
             config,
         )
+
+    def editor_state_path(self, project_id: str) -> Path:
+        return self.project_directory(project_id) / "editor-state.yjs"
+
+    def get_editor_state(self, project_id: str) -> Optional[bytes]:
+        project_id = self._canonical_id(project_id)
+        with self._connection() as connection:
+            self._get_project_row(connection, project_id)
+        path = self.editor_state_path(project_id)
+        if not path.is_file():
+            return None
+        data = path.read_bytes()
+        if not data:
+            raise ProjectEditorStateInvalidError("Stored editor state is empty")
+        if len(data) > self.max_editor_state_bytes:
+            raise ProjectEditorStateTooLargeError(
+                "Stored editor state exceeds the configured byte limit"
+            )
+        return data
+
+    def save_editor_state(self, project_id: str, data: bytes) -> None:
+        project_id = self._canonical_id(project_id)
+        if not data:
+            raise ProjectEditorStateInvalidError("Editor state must not be empty")
+        if len(data) > self.max_editor_state_bytes:
+            raise ProjectEditorStateTooLargeError(
+                "Editor state exceeds the configured byte limit"
+            )
+
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            self._get_project_row(connection, project_id)
+            self._write_bytes_atomic(self.editor_state_path(project_id), data)
+
+    def _asset_pipeline_state_snapshot(
+        self, project_id: str
+    ) -> Optional[Tuple[AssetPipelineProjectStateV1, str]]:
+        project_id = self._canonical_id(project_id)
+        with self._connection() as connection:
+            self._get_project_row(connection, project_id)
+            row = connection.execute(
+                """
+                SELECT schema_version, state_json, sha256
+                FROM project_asset_pipeline_state
+                WHERE project_id = ?
+                """,
+                (project_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        try:
+            state_json = row["state_json"]
+            if (
+                row["schema_version"] != 1
+                or not isinstance(state_json, str)
+                or len(state_json.encode("utf-8"))
+                > self.max_asset_pipeline_state_bytes
+                or hashlib.sha256(state_json.encode("utf-8")).hexdigest()
+                != row["sha256"]
+            ):
+                raise ProjectAssetPipelineStateInvalidError(
+                    "Stored asset-pipeline state is invalid"
+                )
+            state = AssetPipelineProjectStateV1.model_validate_json(state_json)
+            return state, row["sha256"]
+        except (UnicodeDecodeError, ValidationError, ValueError) as error:
+            raise ProjectAssetPipelineStateInvalidError(
+                "Stored asset-pipeline state is invalid"
+            ) from error
+
+    def get_asset_pipeline_state(
+        self, project_id: str
+    ) -> Optional[Dict[str, Any]]:
+        snapshot = self._asset_pipeline_state_snapshot(project_id)
+        if snapshot is None:
+            return None
+        state, _ = snapshot
+        return state.model_dump(mode="json")
+
+    def _save_asset_pipeline_state_transaction(
+        self,
+        connection: sqlite3.Connection,
+        project_id: str,
+        validated: AssetPipelineProjectStateV1,
+        state_json: str,
+        state_sha256: str,
+        *,
+        allow_review_update: bool,
+        expected_state_sha256: Optional[str],
+        updated_at: float,
+    ) -> None:
+        self._get_project_row(connection, project_id)
+        current_row = connection.execute(
+            """
+            SELECT schema_version, state_json, sha256
+            FROM project_asset_pipeline_state
+            WHERE project_id = ?
+            """,
+            (project_id,),
+        ).fetchone()
+        if expected_state_sha256 is not None and (
+            current_row is None or current_row["sha256"] != expected_state_sha256
+        ):
+            raise ProjectAssetPipelineStateConflictError(
+                "Asset-pipeline state changed during candidate review"
+            )
+        if not allow_review_update:
+            current_review_state = None
+            if current_row is not None:
+                current_json = current_row["state_json"]
+                if (
+                    current_row["schema_version"] != 1
+                    or not isinstance(current_json, str)
+                    or len(current_json.encode("utf-8"))
+                    > self.max_asset_pipeline_state_bytes
+                    or hashlib.sha256(current_json.encode("utf-8")).hexdigest()
+                    != current_row["sha256"]
+                ):
+                    raise ProjectAssetPipelineStateInvalidError(
+                        "Stored asset-pipeline state is invalid"
+                    )
+                try:
+                    current_state = AssetPipelineProjectStateV1.model_validate_json(
+                        current_json
+                    )
+                except (ValidationError, ValueError) as error:
+                    raise ProjectAssetPipelineStateInvalidError(
+                        "Stored asset-pipeline state is invalid"
+                    ) from error
+                current_review_state = current_state.review_state
+            if validated.review_state != current_review_state:
+                raise ProjectAssetPipelineStateInvalidError(
+                    "Review state must be changed through candidate review actions"
+                )
+        connection.execute(
+            """
+            INSERT INTO project_asset_pipeline_state
+            (project_id, schema_version, state_json, sha256, updated_at)
+            VALUES (?, 1, ?, ?, ?)
+            ON CONFLICT(project_id) DO UPDATE SET
+                schema_version = excluded.schema_version,
+                state_json = excluded.state_json,
+                sha256 = excluded.sha256,
+                updated_at = excluded.updated_at
+            """,
+            (project_id, state_json, state_sha256, updated_at),
+        )
+
+    def save_asset_pipeline_state(
+        self,
+        project_id: str,
+        state: Dict[str, Any],
+        *,
+        allow_review_update: bool = False,
+        expected_state_sha256: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        project_id = self._canonical_id(project_id)
+        try:
+            validated = AssetPipelineProjectStateV1.model_validate(state)
+        except ValidationError as error:
+            raise ProjectAssetPipelineStateInvalidError(
+                "Asset-pipeline state is invalid"
+            ) from error
+        state_json = validated.model_dump_json()
+        state_bytes = state_json.encode("utf-8")
+        if len(state_bytes) > self.max_asset_pipeline_state_bytes:
+            raise ProjectAssetPipelineStateTooLargeError(
+                "Asset-pipeline state exceeds the configured byte limit"
+            )
+        state_sha256 = hashlib.sha256(state_bytes).hexdigest()
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            self._save_asset_pipeline_state_transaction(
+                connection,
+                project_id,
+                validated,
+                state_json,
+                state_sha256,
+                allow_review_update=allow_review_update,
+                expected_state_sha256=expected_state_sha256,
+                updated_at=time.time(),
+            )
+        return validated.model_dump(mode="json")
+
+    def _store_candidate_assets_transaction(
+        self,
+        connection: sqlite3.Connection,
+        project_id: str,
+        candidate_id: str,
+        assets: Dict[str, bytes],
+        storage_id: str,
+    ) -> List[str]:
+        self._get_project_row(connection, project_id)
+        candidate = self._candidate_record_from_state(
+            connection, project_id, candidate_id
+        )
+        checksum = asset_review_service.candidate_checksum(assets)
+        if (
+            candidate.checksum != checksum
+            or candidate.validation_report is None
+            or candidate.validation_report.candidate_checksum != checksum
+        ):
+            raise ProjectCandidateAssetsInvalidError(
+                "Candidate image files do not match the persisted validation checksum"
+            )
+        current_total = connection.execute(
+            """
+            SELECT COALESCE(SUM(size_bytes), 0)
+            FROM project_candidate_assets
+            WHERE project_id = ?
+            """,
+            (project_id,),
+        ).fetchone()[0]
+        previous_total = connection.execute(
+            """
+            SELECT COALESCE(SUM(size_bytes), 0)
+            FROM project_candidate_assets
+            WHERE project_id = ? AND candidate_id = ?
+            """,
+            (project_id, candidate_id),
+        ).fetchone()[0]
+        incoming_total = sum(len(data) for data in assets.values())
+        if current_total - previous_total + incoming_total > self.max_candidate_asset_bytes:
+            raise ProjectCandidateAssetsTooLargeError(
+                "Project candidate files exceed the configured storage limit"
+            )
+        old_storage_ids = [
+            row["storage_id"]
+            for row in connection.execute(
+                """
+                SELECT DISTINCT storage_id FROM project_candidate_assets
+                WHERE project_id = ? AND candidate_id = ?
+                """,
+                (project_id, candidate_id),
+            ).fetchall()
+        ]
+        connection.execute(
+            """
+            DELETE FROM project_candidate_assets
+            WHERE project_id = ? AND candidate_id = ?
+            """,
+            (project_id, candidate_id),
+        )
+        connection.executemany(
+            """
+            INSERT INTO project_candidate_assets
+            (project_id, candidate_id, role, storage_id, size_bytes, sha256)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            [
+                (
+                    project_id,
+                    candidate_id,
+                    role,
+                    storage_id,
+                    len(data),
+                    hashlib.sha256(data).hexdigest(),
+                )
+                for role, data in assets.items()
+            ],
+        )
+        return old_storage_ids
+
+    def _remove_unreferenced_candidate_storage(
+        self, project_id: str, storage_ids: List[str]
+    ) -> None:
+        for storage_id in set(storage_ids):
+            with self._connection() as connection:
+                exists = connection.execute(
+                    """
+                    SELECT 1 FROM project_candidate_assets
+                    WHERE project_id = ? AND storage_id = ?
+                    """,
+                    (project_id, storage_id),
+                ).fetchone()
+            if exists is None:
+                self._remove_failed_creation(
+                    self._candidate_asset_directory(project_id, storage_id)
+                )
+
+    def _save_candidate_review(
+        self,
+        project_id: str,
+        state: AssetPipelineProjectStateV1,
+        expected_state_sha256: str,
+        candidate_id: str,
+        assets: Dict[str, bytes],
+    ) -> None:
+        state_json = state.model_dump_json()
+        state_bytes = state_json.encode("utf-8")
+        if len(state_bytes) > self.max_asset_pipeline_state_bytes:
+            raise ProjectAssetPipelineStateTooLargeError(
+                "Asset-pipeline state exceeds the configured byte limit"
+            )
+        state_sha256 = hashlib.sha256(state_bytes).hexdigest()
+        storage_id, storage_directory = self._stage_candidate_assets(
+            project_id, assets
+        )
+        old_storage_ids = []
+        try:
+            with self._connection() as connection:
+                connection.execute("BEGIN IMMEDIATE")
+                self._save_asset_pipeline_state_transaction(
+                    connection,
+                    project_id,
+                    state,
+                    state_json,
+                    state_sha256,
+                    allow_review_update=True,
+                    expected_state_sha256=expected_state_sha256,
+                    updated_at=time.time(),
+                )
+                old_storage_ids = self._store_candidate_assets_transaction(
+                    connection,
+                    project_id,
+                    candidate_id,
+                    assets,
+                    storage_id,
+                )
+        except Exception:
+            self._remove_failed_creation(storage_directory)
+            raise
+        self._remove_unreferenced_candidate_storage(project_id, old_storage_ids)
+
+    def store_candidate_assets(
+        self, project_id: str, candidate_id: str, assets: Dict[str, bytes]
+    ) -> None:
+        project_id = self._canonical_id(project_id)
+        storage_id, storage_directory = self._stage_candidate_assets(
+            project_id, assets
+        )
+        old_storage_ids = []
+        try:
+            with self._connection() as connection:
+                connection.execute("BEGIN IMMEDIATE")
+                old_storage_ids = self._store_candidate_assets_transaction(
+                    connection,
+                    project_id,
+                    candidate_id,
+                    assets,
+                    storage_id,
+                )
+        except Exception:
+            self._remove_failed_creation(storage_directory)
+            raise
+        self._remove_unreferenced_candidate_storage(project_id, old_storage_ids)
+
+    def list_candidate_asset_files(
+        self, project_id: str
+    ) -> Dict[str, Dict[str, bytes]]:
+        project_id = self._canonical_id(project_id)
+        with self._connection() as connection:
+            self._get_project_row(connection, project_id)
+            rows = connection.execute(
+                """
+                SELECT candidate_id, role, storage_id, size_bytes, sha256
+                FROM project_candidate_assets
+                WHERE project_id = ?
+                ORDER BY candidate_id, role
+                """,
+                (project_id,),
+            ).fetchall()
+            state_row = connection.execute(
+                """
+                SELECT schema_version, state_json, sha256
+                FROM project_asset_pipeline_state
+                WHERE project_id = ?
+                """,
+                (project_id,),
+            ).fetchone()
+        if not rows:
+            return {}
+        if state_row is None:
+            raise ProjectCandidateAssetsInvalidError(
+                "Stored candidate files have no asset-pipeline review state"
+            )
+        state_json = state_row["state_json"]
+        if (
+            state_row["schema_version"] != 1
+            or not isinstance(state_json, str)
+            or len(state_json.encode("utf-8")) > self.max_asset_pipeline_state_bytes
+            or hashlib.sha256(state_json.encode("utf-8")).hexdigest()
+            != state_row["sha256"]
+        ):
+            raise ProjectAssetPipelineStateInvalidError(
+                "Stored asset-pipeline state is invalid"
+            )
+        try:
+            state = AssetPipelineProjectStateV1.model_validate_json(state_json)
+        except (ValidationError, ValueError) as error:
+            raise ProjectAssetPipelineStateInvalidError(
+                "Stored asset-pipeline state is invalid"
+            ) from error
+        if state.review_state is None:
+            raise ProjectCandidateAssetsInvalidError(
+                "Stored candidate files have no review records"
+            )
+        candidates_by_id = {
+            candidate.candidate_id: candidate
+            for candidate in state.review_state.candidates
+        }
+        assets_by_candidate: Dict[str, Dict[str, bytes]] = {}
+        for row in rows:
+            candidate_id = row["candidate_id"]
+            role = row["role"]
+            if (
+                candidate_id not in candidates_by_id
+                or role not in self.CANDIDATE_ASSET_ROLES
+            ):
+                raise ProjectCandidateAssetsInvalidError(
+                    "Stored candidate file reference is invalid"
+                )
+            directory = self._candidate_asset_directory(
+                project_id, row["storage_id"]
+            )
+            path = (directory / f"{role}.png").resolve()
+            if path.parent != directory.resolve() or not path.is_file():
+                raise ProjectCandidateAssetsInvalidError(
+                    "Stored candidate image file is missing"
+                )
+            try:
+                data = path.read_bytes()
+            except OSError as error:
+                raise ProjectCandidateAssetsInvalidError(
+                    "Stored candidate image file could not be read"
+                ) from error
+            if (
+                len(data) != row["size_bytes"]
+                or hashlib.sha256(data).hexdigest() != row["sha256"]
+            ):
+                raise ProjectCandidateAssetsInvalidError(
+                    "Stored candidate image checksum is invalid"
+                )
+            assets_by_candidate.setdefault(candidate_id, {})[role] = data
+        for candidate_id, assets in assets_by_candidate.items():
+            candidate = candidates_by_id[candidate_id]
+            if asset_review_service.candidate_checksum(assets) != candidate.checksum:
+                raise ProjectCandidateAssetsInvalidError(
+                    "Stored candidate files do not match the review checksum"
+                )
+        return assets_by_candidate
+
+    def validate_asset_candidate(
+        self,
+        project_id: str,
+        request: CandidateValidationRequestV1,
+    ) -> CandidateRecordV1:
+        project_id = self._canonical_id(project_id)
+        snapshot = self._asset_pipeline_state_snapshot(project_id)
+        if snapshot is None:
+            raise AssetReviewError(
+                "candidate_configuration_missing",
+                "Save an asset-pipeline configuration before reviewing candidates",
+                status_code=409,
+            )
+        state, state_sha256 = snapshot
+        raw_assets = asset_review_service.decode_candidate_assets(request)
+        candidate = asset_review_service.validate_candidate(
+            state, request, raw_assets=raw_assets
+        )
+        review_state = asset_review_service.add_candidate(
+            state.review_state,
+            candidate,
+        )
+        updated_state = state.model_copy(update={"review_state": review_state})
+        self._save_candidate_review(
+            project_id,
+            updated_state,
+            state_sha256,
+            candidate.candidate_id,
+            raw_assets,
+        )
+        return candidate
+
+    def decide_asset_candidate(
+        self,
+        project_id: str,
+        candidate_id: str,
+        decision: CandidateDecisionRequestV1,
+    ) -> CandidateRecordV1:
+        project_id = self._canonical_id(project_id)
+        snapshot = self._asset_pipeline_state_snapshot(project_id)
+        if snapshot is None:
+            raise AssetReviewError(
+                "candidate_not_found",
+                "Candidate does not exist in this project's review state",
+                status_code=404,
+            )
+        state, state_sha256 = snapshot
+        review_state = asset_review_service.decide_candidate(
+            state.review_state,
+            candidate_id,
+            decision,
+        )
+        updated_state = state.model_copy(update={"review_state": review_state})
+        self.save_asset_pipeline_state(
+            project_id,
+            updated_state.model_dump(mode="json"),
+            allow_review_update=True,
+            expected_state_sha256=state_sha256,
+        )
+        return next(
+            candidate
+            for candidate in review_state.candidates
+            if candidate.candidate_id == candidate_id
+        )
+
+    def export_asset_pack(self, project_id: str) -> bytes:
+        project_id = self._canonical_id(project_id)
+        snapshot = self._asset_pipeline_state_snapshot(project_id)
+        if snapshot is None:
+            raise AssetPackError(
+                "Project has no asset-pipeline configuration",
+                status_code=409,
+            )
+        state, _ = snapshot
+        candidate_assets = self.list_candidate_asset_files(project_id)
+        return asset_pack_service.export_pack(
+            project_id,
+            state,
+            candidate_assets,
+        )
+
+    def import_asset_pack(self, bundle: bytes) -> Dict[str, Any]:
+        imported = asset_pack_service.import_pack(bundle)
+        review_state = ReviewStateV1(
+            schema_version=1,
+            review_id=f"review.{uuid4().hex}",
+            candidates=list(imported.candidates),
+        )
+        state = AssetPipelineProjectStateV1(
+            schema_version=1,
+            asset_pack=imported.pack,
+            provider_recipes=imported.pack.provider_recipes,
+            review_state=review_state,
+        )
+        project = self.create_project(
+            f"Imported {imported.pack.manifest.pack_id}",
+            "Imported neutral asset pack",
+            ["asset-pack-import"],
+            {},
+        )
+        try:
+            self.save_asset_pipeline_state(
+                project["id"],
+                state.model_dump(mode="json"),
+                allow_review_update=True,
+            )
+            for candidate in imported.candidates:
+                self.store_candidate_assets(
+                    project["id"],
+                    candidate.candidate_id,
+                    imported.candidate_assets[candidate.candidate_id],
+                )
+        except Exception:
+            try:
+                self.delete_project(project["id"])
+            except Exception as cleanup_error:
+                logger.exception(
+                    "Could not clean up incomplete asset-pack import %s",
+                    project["id"],
+                )
+                raise RuntimeError(
+                    "Asset-pack import failed and partial-project cleanup was incomplete"
+                ) from cleanup_error
+            raise
+        return self.get_project(project["id"])
 
     def delete_project(self, project_id: str) -> None:
         project_id = self._canonical_id(project_id)
@@ -714,18 +1471,73 @@ class ProjectAssetService:
     def export_project_bundle(self, project_id: str) -> bytes:
         project = self.get_project(project_id)
         references = self.list_references(project_id)
+        editor_state = self.get_editor_state(project_id)
+        asset_pipeline_state = self.get_asset_pipeline_state(project_id)
+        candidate_assets = self.list_candidate_asset_files(project_id)
         if len(references) > self.MAX_BUNDLE_REFERENCES:
             raise ProjectBundleInvalidError("Project contains too many references to bundle")
+        candidate_files = [
+            {
+                "candidate_id": candidate_id,
+                "role": role,
+                "size_bytes": len(data),
+                "sha256": hashlib.sha256(data).hexdigest(),
+            }
+            for candidate_id in sorted(candidate_assets)
+            for role, data in sorted(candidate_assets[candidate_id].items())
+        ]
+        if len(candidate_files) > self.MAX_BUNDLE_CANDIDATE_FILES:
+            raise ProjectBundleInvalidError(
+                "Project contains too many candidate image files to bundle"
+            )
         bundle_manifest = {
-            "format_version": 1,
+            "format_version": 4,
             "project": project,
             "references": references,
+            "asset_pipeline_candidate_files": candidate_files,
+            "editor_state": (
+                {
+                    "size_bytes": len(editor_state),
+                    "sha256": hashlib.sha256(editor_state).hexdigest(),
+                }
+                if editor_state is not None
+                else None
+            ),
+            "asset_pipeline_state": (
+                {
+                    "size_bytes": len(
+                        json.dumps(
+                            asset_pipeline_state,
+                            ensure_ascii=False,
+                            sort_keys=True,
+                            separators=(",", ":"),
+                        ).encode("utf-8")
+                    ),
+                    "sha256": hashlib.sha256(
+                        json.dumps(
+                            asset_pipeline_state,
+                            ensure_ascii=False,
+                            sort_keys=True,
+                            separators=(",", ":"),
+                        ).encode("utf-8")
+                    ).hexdigest(),
+                }
+                if asset_pipeline_state is not None
+                else None
+            ),
         }
         manifest_data = json.dumps(
             bundle_manifest, ensure_ascii=False, indent=2
         ).encode("utf-8")
         uncompressed_size = len(manifest_data) + sum(
             reference["size_bytes"] for reference in references
+        )
+        if editor_state is not None:
+            uncompressed_size += len(editor_state)
+        if asset_pipeline_state is not None:
+            uncompressed_size += bundle_manifest["asset_pipeline_state"]["size_bytes"]
+        uncompressed_size += sum(
+            item["size_bytes"] for item in candidate_files
         )
         if uncompressed_size > self.max_bundle_bytes:
             raise ProjectBundleInvalidError("Project bundle exceeds the configured size limit")
@@ -738,6 +1550,24 @@ class ProjectAssetService:
                     content_path,
                     f"references/{reference['id']}/{content_path.name}",
                 )
+            if editor_state is not None:
+                archive.writestr("editor-state.yjs", editor_state)
+            if asset_pipeline_state is not None:
+                archive.writestr(
+                    "asset-pipeline-state.json",
+                    json.dumps(
+                        asset_pipeline_state,
+                        ensure_ascii=False,
+                        sort_keys=True,
+                        separators=(",", ":"),
+                    ).encode("utf-8"),
+                )
+            for candidate_id, role_assets in sorted(candidate_assets.items()):
+                for role, data in sorted(role_assets.items()):
+                    archive.writestr(
+                        f"asset-pipeline/candidates/{candidate_id}/{role}.png",
+                        data,
+                    )
         bundle = buffer.getvalue()
         if len(bundle) > self.max_bundle_bytes:
             raise ProjectBundleInvalidError("Project bundle exceeds the configured size limit")
@@ -753,7 +1583,9 @@ class ProjectAssetService:
 
         with archive:
             entries = archive.infolist()
-            if not entries or len(entries) > self.MAX_BUNDLE_REFERENCES + 1:
+            if not entries or len(entries) > (
+                self.MAX_BUNDLE_REFERENCES + self.MAX_BUNDLE_CANDIDATE_FILES + 4
+            ):
                 raise ProjectBundleInvalidError("Project bundle contains an invalid number of files")
             names = set()
             total_uncompressed_bytes = 0
@@ -788,11 +1620,119 @@ class ProjectAssetService:
 
             if (
                 not isinstance(manifest, dict)
-                or manifest.get("format_version") != 1
+                or manifest.get("format_version") not in {1, 2, 3, 4}
                 or not isinstance(manifest.get("project"), dict)
                 or not isinstance(manifest.get("references"), list)
             ):
                 raise ProjectBundleInvalidError("Project bundle manifest has an unsupported format")
+            format_version = manifest["format_version"]
+            if format_version in {2, 3, 4} and "editor_state" not in manifest:
+                raise ProjectBundleInvalidError("Project bundle is missing editor-state metadata")
+            if format_version in {3, 4} and "asset_pipeline_state" not in manifest:
+                raise ProjectBundleInvalidError(
+                    "Project bundle is missing asset-pipeline-state metadata"
+                )
+            if format_version == 4 and not isinstance(
+                manifest.get("asset_pipeline_candidate_files"), list
+            ):
+                raise ProjectBundleInvalidError(
+                    "Project bundle is missing candidate-file metadata"
+                )
+            if (
+                format_version == 4
+                and len(manifest["asset_pipeline_candidate_files"])
+                > self.MAX_BUNDLE_CANDIDATE_FILES
+            ):
+                raise ProjectBundleInvalidError(
+                    "Project bundle contains too many candidate image files"
+                )
+            editor_state = None
+            if format_version in {2, 3, 4} and manifest["editor_state"] is not None:
+                state_info = manifest["editor_state"]
+                if not isinstance(state_info, dict):
+                    raise ProjectBundleInvalidError("Editor-state metadata in the bundle is invalid")
+                state_size = state_info.get("size_bytes")
+                state_sha256 = state_info.get("sha256")
+                if (
+                    not isinstance(state_size, int)
+                    or isinstance(state_size, bool)
+                    or state_size <= 0
+                    or state_size > self.max_editor_state_bytes
+                    or not isinstance(state_sha256, str)
+                    or len(state_sha256) != 64
+                    or any(character not in "0123456789abcdef" for character in state_sha256.lower())
+                ):
+                    raise ProjectBundleInvalidError("Editor-state metadata in the bundle is invalid")
+                if "editor-state.yjs" not in names:
+                    raise ProjectBundleInvalidError("Project bundle is missing editor state")
+                if archive.getinfo("editor-state.yjs").file_size != state_size:
+                    raise ProjectBundleInvalidError("Editor-state size does not match the manifest")
+                try:
+                    editor_state = archive.read("editor-state.yjs")
+                except (KeyError, zipfile.BadZipFile) as error:
+                    raise ProjectBundleInvalidError("Editor state in the bundle is corrupt") from error
+                if (
+                    len(editor_state) != state_size
+                    or hashlib.sha256(editor_state).hexdigest() != state_sha256
+                ):
+                    raise ProjectBundleInvalidError("Editor-state checksum does not match the manifest")
+            asset_pipeline_state = None
+            if format_version in {3, 4} and manifest["asset_pipeline_state"] is not None:
+                state_info = manifest["asset_pipeline_state"]
+                if not isinstance(state_info, dict):
+                    raise ProjectBundleInvalidError(
+                        "Asset-pipeline-state metadata in the bundle is invalid"
+                    )
+                state_size = state_info.get("size_bytes")
+                state_sha256 = state_info.get("sha256")
+                if (
+                    not isinstance(state_size, int)
+                    or isinstance(state_size, bool)
+                    or state_size <= 0
+                    or state_size > self.max_asset_pipeline_state_bytes
+                    or not isinstance(state_sha256, str)
+                    or len(state_sha256) != 64
+                    or any(
+                        character not in "0123456789abcdef"
+                        for character in state_sha256.lower()
+                    )
+                ):
+                    raise ProjectBundleInvalidError(
+                        "Asset-pipeline-state metadata in the bundle is invalid"
+                    )
+                if "asset-pipeline-state.json" not in names:
+                    raise ProjectBundleInvalidError(
+                        "Project bundle is missing asset-pipeline state"
+                    )
+                if (
+                    archive.getinfo("asset-pipeline-state.json").file_size
+                    != state_size
+                ):
+                    raise ProjectBundleInvalidError(
+                        "Asset-pipeline-state size does not match the manifest"
+                    )
+                try:
+                    state_data = archive.read("asset-pipeline-state.json")
+                except (KeyError, zipfile.BadZipFile) as error:
+                    raise ProjectBundleInvalidError(
+                        "Asset-pipeline state in the bundle is corrupt"
+                    ) from error
+                if (
+                    len(state_data) != state_size
+                    or hashlib.sha256(state_data).hexdigest() != state_sha256
+                ):
+                    raise ProjectBundleInvalidError(
+                        "Asset-pipeline-state checksum does not match the manifest"
+                    )
+                try:
+                    asset_pipeline_state = (
+                        AssetPipelineProjectStateV1.model_validate_json(state_data)
+                        .model_dump(mode="json")
+                    )
+                except ValidationError as error:
+                    raise ProjectBundleInvalidError(
+                        "Asset-pipeline state in the bundle is invalid"
+                    ) from error
             project = manifest["project"]
             if (
                 not isinstance(project.get("name"), str)
@@ -810,6 +1750,109 @@ class ProjectAssetService:
             content_entries = names - {"manifest.json"}
             reference_payloads = []
             expected_entries = set()
+            if editor_state is not None:
+                expected_entries.add("editor-state.yjs")
+            if asset_pipeline_state is not None:
+                expected_entries.add("asset-pipeline-state.json")
+            candidate_asset_payloads: Dict[str, Dict[str, bytes]] = {}
+            if format_version == 4:
+                candidate_state = (
+                    AssetPipelineProjectStateV1.model_validate(asset_pipeline_state)
+                    if asset_pipeline_state is not None
+                    else None
+                )
+                candidates_by_id = (
+                    {
+                        candidate.candidate_id: candidate
+                        for candidate in candidate_state.review_state.candidates
+                    }
+                    if candidate_state is not None
+                    and candidate_state.review_state is not None
+                    else {}
+                )
+                seen_candidate_roles = set()
+                candidate_total_bytes = 0
+                for item in manifest["asset_pipeline_candidate_files"]:
+                    if not isinstance(item, dict) or set(item) != {
+                        "candidate_id",
+                        "role",
+                        "size_bytes",
+                        "sha256",
+                    }:
+                        raise ProjectBundleInvalidError(
+                            "Candidate-file metadata in the bundle is invalid"
+                        )
+                    candidate_id = item["candidate_id"]
+                    role = item["role"]
+                    size_bytes = item["size_bytes"]
+                    checksum = item["sha256"]
+                    if (
+                        not isinstance(candidate_id, str)
+                        or candidate_id not in candidates_by_id
+                        or not isinstance(role, str)
+                        or role not in self.CANDIDATE_ASSET_ROLES
+                        or not isinstance(size_bytes, int)
+                        or isinstance(size_bytes, bool)
+                        or size_bytes <= 0
+                        or size_bytes > asset_review_service.MAX_ASSET_BYTES
+                        or not isinstance(checksum, str)
+                        or len(checksum) != 64
+                        or any(character not in "0123456789abcdef" for character in checksum)
+                        or (candidate_id, role) in seen_candidate_roles
+                    ):
+                        raise ProjectBundleInvalidError(
+                            "Candidate-file metadata in the bundle is invalid"
+                        )
+                    if candidate_state is None or candidate_state.review_state is None:
+                        raise ProjectBundleInvalidError(
+                            "Candidate files require review-state metadata"
+                        )
+                    seen_candidate_roles.add((candidate_id, role))
+                    candidate_total_bytes += size_bytes
+                    if candidate_total_bytes > self.max_candidate_asset_bytes:
+                        raise ProjectBundleInvalidError(
+                            "Candidate files exceed the configured storage limit"
+                        )
+                    archive_name = (
+                        f"asset-pipeline/candidates/{candidate_id}/{role}.png"
+                    )
+                    if archive_name not in names:
+                        raise ProjectBundleInvalidError(
+                            "Project bundle is missing candidate image content"
+                        )
+                    expected_entries.add(archive_name)
+                    if archive.getinfo(archive_name).file_size != size_bytes:
+                        raise ProjectBundleInvalidError(
+                            "Candidate image size does not match the manifest"
+                        )
+                    try:
+                        data = archive.read(archive_name)
+                    except (KeyError, zipfile.BadZipFile) as error:
+                        raise ProjectBundleInvalidError(
+                            "Candidate image content in the bundle is corrupt"
+                        ) from error
+                    if (
+                        len(data) != size_bytes
+                        or hashlib.sha256(data).hexdigest() != checksum
+                    ):
+                        raise ProjectBundleInvalidError(
+                            "Candidate image checksum does not match the manifest"
+                        )
+                    candidate_asset_payloads.setdefault(candidate_id, {})[
+                        role
+                    ] = data
+                for candidate_id, assets in candidate_asset_payloads.items():
+                    candidate = candidates_by_id[candidate_id]
+                    if (
+                        sum(len(data) for data in assets.values())
+                        > asset_review_service.MAX_TOTAL_ASSET_BYTES
+                        or candidate.validation_report is None
+                        or asset_review_service.candidate_checksum(assets)
+                        != candidate.checksum
+                    ):
+                        raise ProjectBundleInvalidError(
+                            "Candidate image content does not match its validation record"
+                        )
             reference_ids = set()
             image_extensions = {
                 extension for _, extension in self.IMAGE_FORMATS.values()
@@ -890,6 +1933,18 @@ class ProjectAssetService:
                     role=role,
                     source=source,
                 )
+            if editor_state is not None:
+                self.save_editor_state(created_project["id"], editor_state)
+            if asset_pipeline_state is not None:
+                self.save_asset_pipeline_state(
+                    created_project["id"],
+                    asset_pipeline_state,
+                    allow_review_update=True,
+                )
+            for candidate_id, assets in candidate_asset_payloads.items():
+                self.store_candidate_assets(
+                    created_project["id"], candidate_id, assets
+                )
         except Exception as error:
             try:
                 self.delete_project(created_project["id"])
@@ -914,6 +1969,7 @@ def create_project_asset_service(settings: Any) -> ProjectAssetService:
         max_image_pixels=settings.REFERENCE_MAX_IMAGE_PIXELS,
         max_audio_seconds=settings.REFERENCE_MAX_AUDIO_SECONDS,
         max_bundle_bytes=settings.PROJECT_BUNDLE_MAX_BYTES,
+        max_asset_pipeline_state_bytes=settings.ASSET_PIPELINE_STATE_MAX_BYTES,
     )
 
 

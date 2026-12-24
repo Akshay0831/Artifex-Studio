@@ -10,7 +10,7 @@ echo.
 set "PYTHON_CMD=python"
 where py >nul 2>&1
 if !errorlevel! equ 0 (
-    for %%V in (12 11 10 9) do (
+    for %%V in (12 11 10) do (
         py -3.%%V --version >nul 2>&1
         if !errorlevel! equ 0 (
             set "PYTHON_CMD=py -3.%%V"

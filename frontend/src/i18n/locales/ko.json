@@ -8,8 +8,6 @@
   },
   "navigation": {
     "home": "홈",
-    "imageEditor": "이미지 편집기",
-    "audioMixer": "오디오 믹서",
     "chat": "채팅",
     "settings": "설정",
     "help": "도움말",
@@ -26,9 +24,8 @@
       "cancel": "취소"
     }
   },
-  
   "production": {
-    "dashboard": "생산 대시보드",
+    "title": "생산 대시보드",
     "lastUpdated": "마지막 업데이트",
     "refresh": "새로고침",
     "systemHealth": "시스템 상태",

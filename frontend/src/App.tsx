@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
-import { Activity, Settings, Github, Palette } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
+import { Activity, Settings, HelpCircle, History, Palette, X } from 'lucide-react'
 import { Toaster } from 'react-hot-toast'
 import LanguageSwitcher from './components/LanguageSwitcher'
 import { FullScreenLoader } from './components/common/LoadingSpinner'
@@ -7,28 +8,80 @@ import { ApiStatusChecker } from './components/common/ApiStatusChecker'
 import ChatPanel from './components/ChatPanel'
 import { useStudioStore } from './core/useStudioStore'
 import { useWorktree } from './core/useWorktree'
-import { EXTENSION_REGISTRY } from './features/registry'
-import { StudioErrorBoundary } from './features/common/components/StudioErrorBoundary'
-import { GlobalErrorBoundary } from './features/common/components/StudioErrorBoundary'
-import { ThemeProvider, useTheme } from './core/ThemeContext'
-import { ThemeToggle } from './components/common/ThemeToggle'
-import { ThemeConfigProvider } from './core/ThemeConfigContext'
-import { KeyboardShortcutsHelp } from './core/KeyboardShortcuts'
+import type { StudioExtension } from './core/extensions/registry'
+import { GlobalErrorBoundary, StudioErrorBoundary } from './core/ui/StudioErrorBoundary'
+import { useTheme } from './core/ThemeContext'
+import { ThemeProvider } from './core/ThemeProvider'
+import { ThemeConfigProvider } from './core/ThemeConfigProvider'
+import { ApiKeyProvider } from './components/ApiKeyManager/ApiKeyContext'
+import { KeyboardShortcutsHelp } from './core/KeyboardShortcutsHelp'
 import { COMMON_SHORTCUTS, useKeyboardShortcuts } from './core/KeyboardShortcuts'
 import { MaterialButton } from './components/common/MaterialButton'
 import { ThemeCustomizationPanel } from './components/ThemeCustomizationPanel'
+import { DockWorkspace, type DockLayoutNode } from './components/layout/DockWorkspace'
 
-function InnerApp() {
-  const { connected, metrics } = useStudioStore()
+interface AppProps {
+  extensions: readonly StudioExtension[]
+}
+
+const DEFAULT_APP_LAYOUT: DockLayoutNode = {
+  kind: 'split',
+  axis: 'horizontal',
+  ratio: 0.2,
+  first: { kind: 'panel', panelId: 'controls' },
+  second: {
+    kind: 'split',
+    axis: 'horizontal',
+    ratio: 0.76,
+    first: { kind: 'panel', panelId: 'editor' },
+    second: { kind: 'panel', panelId: 'history' },
+  },
+};
+
+const ART_APP_LAYOUT: DockLayoutNode = {
+  kind: 'split',
+  axis: 'horizontal',
+  ratio: 0.2,
+  first: { kind: 'panel', panelId: 'controls' },
+  second: { kind: 'panel', panelId: 'editor' },
+}
+
+const AUDIO_APP_LAYOUT: DockLayoutNode = {
+  kind: 'split',
+  axis: 'horizontal',
+  ratio: 0.2,
+  first: { kind: 'panel', panelId: 'controls' },
+  second: { kind: 'panel', panelId: 'editor' },
+}
+
+function InnerApp({ extensions }: AppProps) {
+  const { t } = useTranslation()
+  const {
+    connected,
+    metrics,
+    activeProjectId,
+    persistenceReady,
+    persistenceStatus,
+    persistenceError,
+    retryPersistence,
+    activateProject,
+  } = useStudioStore()
   const { isReviewMode, discardProposal, activeProposalId } = useWorktree()
-  const [activeExtId, setActiveExtId] = useState(EXTENSION_REGISTRY[0].id)
+  const [activeExtId, setActiveExtId] = useState(extensions[0].id)
   const [isLoaded, setIsLoaded] = useState(false)
   const [showHelp, setShowHelp] = useState(false)
+  const [activityAttentionKey, setActivityAttentionKey] = useState<string>()
   const { theme, isDark } = useTheme()
   
   const [showThemePanel, setShowThemePanel] = useState(false)
 
-  const activeExt = EXTENSION_REGISTRY.find(e => e.id === activeExtId) || EXTENSION_REGISTRY[0]
+  const activeExt = extensions.find(extension => extension.id === activeExtId) || extensions[0]
+  const getExtensionName = (extension: StudioExtension) => extension.localization
+    ? t(extension.localization.nameKey, {
+      ns: extension.localization.namespace,
+      defaultValue: extension.name,
+    })
+    : extension.name
   const vram = metrics?.vram
 
   // Initialize keyboard shortcuts
@@ -57,19 +110,66 @@ function InnerApp() {
     return () => window.removeEventListener('keydown', handleKeyPress)
   }, [])
 
-  if (!isLoaded) {
+  if (!isLoaded || !persistenceReady) {
+    if (persistenceStatus === 'error') {
+      return (
+        <div className="flex h-full flex-col items-center justify-center gap-4 bg-studio-background p-6 text-center">
+          <h1 className="text-lg font-bold text-studio-text">Could not load project editor state</h1>
+          <p className="max-w-xl text-sm text-studio-text-dim">{persistenceError}</p>
+          <MaterialButton
+            variant="outline"
+            onClick={() => { void retryPersistence().catch(() => undefined) }}
+          >
+            Retry
+          </MaterialButton>
+          <MaterialButton
+            variant="ghost"
+            onClick={() => { void activateProject(null).catch(() => undefined) }}
+          >
+            Continue without project
+          </MaterialButton>
+        </div>
+      )
+    }
     return (
       <GlobalErrorBoundary>
-        <FullScreenLoader message="Initializing Unified Editing Studio..." />
+        <FullScreenLoader
+          message={persistenceStatus === 'loading' ? 'Loading project editor state...' : 'Initializing Unified Editing Studio...'}
+        />
       </GlobalErrorBoundary>
     )
   }
 
   return (
     <div className="flex flex-col h-full overflow-hidden">
-      <Toaster position="top-right" toastOptions={{
-        style: { background: '#222', color: '#fff', fontSize: '11px', border: '1px solid #333' }
-      }} />
+      <Toaster
+        position="top-right"
+        toastOptions={{
+          duration: 4000,
+          style: {
+            background: 'rgb(var(--studio-panel))',
+            color: 'rgb(var(--studio-text))',
+            fontSize: '12px',
+            border: '1px solid rgb(var(--studio-border))',
+          },
+          success: {
+            duration: 3000,
+            style: { borderLeft: '3px solid rgb(var(--studio-success))' },
+            iconTheme: {
+              primary: 'rgb(var(--studio-success))',
+              secondary: 'rgb(var(--studio-panel))',
+            },
+          },
+          error: {
+            duration: 5000,
+            style: { borderLeft: '3px solid rgb(var(--studio-error))' },
+            iconTheme: {
+              primary: 'rgb(var(--studio-error))',
+              secondary: 'rgb(var(--studio-panel))',
+            },
+          },
+        }}
+      />
       
       {/* Help Modal */}
       {showHelp && (
@@ -79,7 +179,7 @@ function InnerApp() {
               <h2 className="text-lg font-bold text-studio-text">Help & Shortcuts</h2>
               <div className="flex items-center gap-2">
                 <MaterialButton variant="ghost" size="icon" onClick={() => setShowHelp(false)}>
-                  <Activity size={16} />
+                  <X size={16} />
                 </MaterialButton>
               </div>
             </div>
@@ -88,7 +188,7 @@ function InnerApp() {
               <div className="mt-6 p-4 bg-studio-background rounded-lg">
                 <h3 className="font-medium text-studio-text mb-2">Quick Tips</h3>
                 <ul className="text-sm text-studio-text-dim space-y-1">
-                  <li>• Use Ctrl/Cmd+U to cycle through themes</li>
+                  <li>• Use Theme Settings to change appearance options</li>
                   <li>• Press F1 or Ctrl/Cmd+H to see all shortcuts</li>
                   <li>• Mouse over buttons to see tooltips</li>
                   <li>• Extensions can be switched from the sidebar</li>
@@ -99,15 +199,15 @@ function InnerApp() {
         </div>
       )}
 
-      <div className="flex-1 flex overflow-hidden">
+      <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* Extension Switcher Sidebar */}
         <div className="w-12 bg-studio-sidebar-bg border-r border-studio-border flex flex-col items-center py-4 gap-4">
-          {EXTENSION_REGISTRY.map(ext => (
+          {extensions.map(ext => (
             <button
               key={ext.id}
               onClick={() => setActiveExtId(ext.id)}
-              className={`p-2 rounded-lg transition-all ${activeExtId === ext.id ? 'bg-studio-accent text-white shadow-lg' : 'text-studio-text-dim hover:text-white hover:bg-studio-hover'}`}
-              title={ext.name}
+              className={`p-2 rounded-lg transition-all ${activeExtId === ext.id ? 'bg-studio-accent text-white shadow-lg' : 'text-studio-text-dim hover:text-studio-text hover:bg-studio-hover'}`}
+              title={getExtensionName(ext)}
             >
               <ext.icon size={20} />
             </button>
@@ -118,7 +218,7 @@ function InnerApp() {
             <LanguageSwitcher compact />
           </div>
           
-          {/* Theme Toggle & Customization */}
+          {/* Appearance settings */}
           <div className="flex-1 flex flex-col justify-end gap-2">
             <MaterialButton
               variant="ghost"
@@ -128,7 +228,6 @@ function InnerApp() {
             >
               <Palette size={16} />
             </MaterialButton>
-            <ThemeToggle />
           </div>
         </div>
 
@@ -149,18 +248,52 @@ function InnerApp() {
               </div>
             </div>
           )}
-          <div className="flex flex-1 min-h-0 overflow-hidden">
-            <StudioErrorBoundary key={`${activeExt.id}-controls`}>
-              <activeExt.sidebarControls />
-            </StudioErrorBoundary>
-            <div className="flex-1 min-w-0 overflow-hidden">
-              <StudioErrorBoundary key={activeExt.id}>
-                <activeExt.primaryView />
-              </StudioErrorBoundary>
-            </div>
-          </div>
+          <DockWorkspace
+            key={activeExt.id}
+            storageKey={activeExt.id === 'audio' ? 'studio-dock-layout:audio:v1' : undefined}
+            defaultLayout={
+              activeExt.id === 'audio'
+                ? AUDIO_APP_LAYOUT
+                : activeExt.id === 'art'
+                  ? ART_APP_LAYOUT
+                  : DEFAULT_APP_LAYOUT
+            }
+            panels={[
+              {
+                id: 'controls',
+                title: `${getExtensionName(activeExt)} Controls`,
+                icon: activeExt.icon,
+                content: (
+                  <StudioErrorBoundary key={`${activeExt.id}-controls`}>
+                    <activeExt.sidebarControls />
+                  </StudioErrorBoundary>
+                ),
+              },
+              {
+                id: 'editor',
+                title: `${getExtensionName(activeExt)} Editor`,
+                icon: activeExt.icon,
+                content: (
+                  <StudioErrorBoundary key={activeExt.id}>
+                    <activeExt.primaryView />
+                  </StudioErrorBoundary>
+                ),
+              },
+              ...(activeExt.id === 'audio' || activeExt.id === 'art' ? [] : [{
+                id: 'history',
+                title: 'History & Activity',
+                icon: History,
+                attentionKey: activityAttentionKey,
+                content: (
+                  <ChatPanel
+                    activeExtension={activeExt}
+                    onProposalAdded={setActivityAttentionKey}
+                  />
+                ),
+              }]),
+            ]}
+          />
         </div>
-        <ChatPanel activeExtension={activeExt} />
       </div>
 
       {/* Theme Customization Modal */}
@@ -191,10 +324,36 @@ function InnerApp() {
         </div>
       )}
 
+      {persistenceStatus === 'loading' && persistenceReady && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 text-sm font-bold text-white">
+          Loading project editor state...
+        </div>
+      )}
+
       {/* Bottom Status Bar */}
-      <div className={`h-6 ${connected ? 'bg-studio-accent' : 'bg-studio-error'} text-white flex items-center px-3 justify-between text-[10px] font-bold`}>
+      <div className={`h-6 shrink-0 ${connected ? 'bg-studio-accent' : 'bg-studio-error'} flex items-center justify-between px-3 text-[10px] font-bold text-white`}>
         <div className="flex items-center gap-4">
           <ApiStatusChecker />
+          <div className="flex items-center gap-1" title={persistenceError || undefined}>
+            <span>
+              EDITOR: {persistenceStatus === 'saving'
+                ? 'SAVING'
+                : persistenceStatus === 'error'
+                  ? 'SAVE ERROR'
+                  : activeProjectId
+                    ? 'SAVED'
+                    : 'NO PROJECT'}
+            </span>
+            {persistenceStatus === 'error' && (
+              <button
+                type="button"
+                onClick={() => { void retryPersistence().catch(() => undefined) }}
+                className="underline underline-offset-2"
+              >
+                Retry
+              </button>
+            )}
+          </div>
           <div className="flex items-center gap-1">
             <Activity size={10} />
             <span>CORE: {metrics?.status === 'ok' ? 'ACTIVE' : 'STARTING'}</span>
@@ -212,18 +371,18 @@ function InnerApp() {
             </span>
           </div>
           <div className="flex items-center gap-2">
-            <MaterialButton
-              variant="ghost"
-              size="icon"
+            <button
+              type="button"
               onClick={() => setShowHelp(true)}
+              aria-label="Help"
               title="Help (F1)"
-              className="h-6 w-6 p-0"
+              className="flex h-6 w-6 items-center justify-center rounded text-white/90 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
             >
-              <Github size={12} />
-            </MaterialButton>
+              <HelpCircle size={12} />
+            </button>
           </div>
         </div>
-        <div className="text-xs text-white/80">
+        <div className="text-xs text-white/80 truncate" title={`Theme: ${theme}`}>
           Theme: {theme} {isDark ? '🌙' : '☀️'}
         </div>
       </div>
@@ -231,15 +390,21 @@ function InnerApp() {
   )
 }
 
-function App() {
+function App({ extensions }: AppProps) {
+  if (extensions.length === 0) {
+    throw new Error('The studio cannot start without a registered extension.')
+  }
+
   return (
-    <ThemeProvider>
-      <ThemeConfigProvider>
-        <GlobalErrorBoundary>
-          <InnerApp />
-        </GlobalErrorBoundary>
-      </ThemeConfigProvider>
-    </ThemeProvider>
+    <ApiKeyProvider>
+      <ThemeProvider>
+        <ThemeConfigProvider>
+          <GlobalErrorBoundary>
+            <InnerApp extensions={extensions} />
+          </GlobalErrorBoundary>
+        </ThemeConfigProvider>
+      </ThemeProvider>
+    </ApiKeyProvider>
   )
 }
 

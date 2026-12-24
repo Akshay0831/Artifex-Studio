@@ -1,31 +1,78 @@
 import React, { useState, useEffect } from 'react';
-import { ThumbsUp, Loader2, FlaskConical, Globe, Wand2, Palette, Plus, X, FolderOpen } from 'lucide-react';
+import { ThumbsUp, Loader2, Globe, Wand2, Palette, Plus, X, FolderOpen } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import { useStudioStore } from '../../core/useStudioStore';
-import { useArtGeneration } from '../../hooks/useArtGeneration';
+import { useArtGeneration } from './hooks/useArtGeneration';
 import { useWorktree } from '../../core/useWorktree';
 import { useProjectConfig } from '../../core/useProjectConfig';
+import { useApiKey } from '../../components/ApiKeyManager/ApiKeyContextValue';
+import { textGenerationApi } from '../../services/api';
+import { ApiErrorHandler } from '../../utils/apiErrorHandler';
 
-import { StudioSelect, StudioToggle, StudioSlider } from '../../features/common/components/Controls';
-import CollapsibleSidebar, { SidebarSection } from '../../components/lookup/CollapsibleSidebar';
-import ArtToolLookup from '../../components/lookup/ArtToolLookup';
-import type { ImagePaletteSettings, PaletteMode, ProjectReference } from '../../types/api';
-import { ProjectReferenceLibrary } from '../common/ProjectReferenceLibrary';
+import { StudioSelect, StudioToggle, StudioSlider } from '../../core/ui/Controls';
+import { SidebarSection } from '../../components/lookup/CollapsibleSidebar';
+import { DockSectionStack } from '../../components/layout/DockSectionStack';
+import type {
+  ImagePaletteSettings,
+  ImagePaletteSourceReference,
+  PaletteMode,
+  ProjectReference,
+} from '../../types/api';
+import { ProjectReferenceLibrary } from '../../core/projects/ProjectReferenceLibrary';
 import { projectsApi } from '../../services/api';
+import { ThemedAlert } from '../../components/ui/themed/ThemedAlert';
+
+const isImagePaletteSourceReference = (
+  value: unknown,
+): value is ImagePaletteSourceReference => {
+  if (!value || typeof value !== 'object') return false;
+  return (
+    'project_id' in value &&
+    typeof value.project_id === 'string' &&
+    'reference_id' in value &&
+    typeof value.reference_id === 'string' &&
+    'sha256' in value &&
+    typeof value.sha256 === 'string' &&
+    /^[a-f0-9]{64}$/i.test(value.sha256) &&
+    'original_filename' in value &&
+    typeof value.original_filename === 'string'
+  );
+};
 
 export const ArtControls: React.FC = () => {
-  const { yPrompt, yImage, yHistory, yExperimental, lastMessage } = useStudioStore();
+  const {
+    yPrompt,
+    featureMaps,
+    yHistory,
+    yExperimental,
+    lastMessage,
+    activateProject,
+    flushPersistence,
+  } = useStudioStore();
+  const yImage = featureMaps.image;
   const { startReview } = useWorktree();
   const { stylePreset, updateConfig, refinePrompt } = useProjectConfig();
+  const { state: apiKeyState } = useApiKey();
+  const selectedProfile = apiKeyState.currentProfile
+    ? apiKeyState.profiles[apiKeyState.currentProfile]
+    : undefined;
+  const localTextProfile = selectedProfile &&
+    (selectedProfile.api_type === 'ollama' || selectedProfile.api_type === 'lm_studio')
+    ? selectedProfile
+    : undefined;
   const { 
     isGenerating, 
+    generationError,
     variations, 
     variationSettings,
+    generationRevision,
     generate, 
     cancel, 
     numVariations, 
     setNumVariations,
-    model
+    model,
+    providerId,
+    generationBounds,
   } = useArtGeneration();
 
   const [prompt, setPrompt] = useState('');
@@ -33,16 +80,25 @@ export const ArtControls: React.FC = () => {
   const [paletteMode, setPaletteMode] = useState<PaletteMode>('off');
   const [maxColors, setMaxColors] = useState(16);
   const [paletteColors, setPaletteColors] = useState(['#1B1B1B', '#F4F4F4']);
+  const [paletteSourceReference, setPaletteSourceReference] =
+    useState<ImagePaletteSourceReference | null>(null);
   const [paletteDither, setPaletteDither] = useState(false);
   const [preserveAlpha, setPreserveAlpha] = useState(true);
   const [targetWorktree, setTargetWorktree] = useState<'main' | 'experimental'>('main');
-  const [isRefining, setIsRefining] = useState(false);  const [selectedTool, setSelectedTool] = useState('brush');
+  const [isRefining, setIsRefining] = useState(false);
   useEffect(() => {
     if (lastMessage?.type === 'prompt_refined') {
       setPrompt(lastMessage.refined);
       yPrompt?.set('currentPrompt', lastMessage.refined);
       setIsRefining(false);
       toast.success('Prompt expanded!');
+    } else if (lastMessage?.type === 'error' && lastMessage.operation === 'refine_prompt') {
+      setIsRefining(false);
+      toast.error(
+        typeof lastMessage.message === 'string'
+          ? lastMessage.message
+          : 'Prompt enhancement failed.',
+      );
     }
   }, [lastMessage, yPrompt]);
 
@@ -50,9 +106,11 @@ export const ArtControls: React.FC = () => {
     if (!yPrompt) return;
     const update = () => {
       const p = yPrompt.get('currentPrompt');
-      if (typeof p === 'string' && p !== prompt) setPrompt(p);
+      const currentPrompt = typeof p === 'string' ? p : '';
+      if (currentPrompt !== prompt) setPrompt(currentPrompt);
       const s = yPrompt.get('currentSeed');
-      if (typeof s === 'number' && s !== seed) setSeed(s);
+      const currentSeed = typeof s === 'number' ? s : 0;
+      if (currentSeed !== seed) setSeed(currentSeed);
     };
     yPrompt.observe(update);
     update();
@@ -63,13 +121,11 @@ export const ArtControls: React.FC = () => {
     if (!yPrompt) return;
     const update = () => {
       const mode = yPrompt.get('paletteMode');
-      if (mode === 'off' || mode === 'extract' || mode === 'fixed' || mode === 'maximum') {
-        setPaletteMode(mode);
-      }
+      setPaletteMode(
+        mode === 'extract' || mode === 'fixed' || mode === 'maximum' ? mode : 'off',
+      );
       const count = yPrompt.get('paletteMaxColors');
-      if (typeof count === 'number' && count >= 1 && count <= 256) {
-        setMaxColors(count);
-      }
+      setMaxColors(typeof count === 'number' && count >= 1 && count <= 256 ? count : 16);
       const colors = yPrompt.get('paletteColors');
       if (
         Array.isArray(colors) &&
@@ -78,9 +134,15 @@ export const ArtControls: React.FC = () => {
         colors.every(color => typeof color === 'string')
       ) {
         setPaletteColors(colors);
+      } else {
+        setPaletteColors(['#1B1B1B', '#F4F4F4']);
       }
       setPaletteDither(yPrompt.get('paletteDither') === true);
       setPreserveAlpha(yPrompt.get('palettePreserveAlpha') !== false);
+      const sourceReference = yPrompt.get('paletteSourceReference');
+      setPaletteSourceReference(
+        isImagePaletteSourceReference(sourceReference) ? sourceReference : null,
+      );
     };
     yPrompt.observe(update);
     update();
@@ -89,7 +151,43 @@ export const ArtControls: React.FC = () => {
 
   const handleRefine = () => {
     setIsRefining(true);
-    refinePrompt(prompt);
+    if (localTextProfile) {
+      const model = localTextProfile.default_model || localTextProfile.models[0];
+      if (!model) {
+        setIsRefining(false);
+        toast.error('The selected local profile has no model. Discover and select a model first.');
+        return;
+      }
+
+      void textGenerationApi.generate({
+        prompt,
+        system_prompt: [
+          'Rewrite the following as a clear, detailed image-generation prompt.',
+          'Preserve the subject and intent. Return only the rewritten prompt.',
+          `Style preset: ${stylePreset || 'none'}`,
+        ].join('\n'),
+        model,
+        api_profile_id: localTextProfile.id,
+        generation_type: 'text',
+        temperature: localTextProfile.temperature ?? 0.3,
+      }).then(response => {
+        const refined = response.result?.trim();
+        if (!refined) throw new Error('The local model returned no text.')
+        setPrompt(refined);
+        yPrompt?.set('currentPrompt', refined);
+        toast.success(`Prompt refined with ${model}.`);
+      }).catch(error => {
+        toast.error(ApiErrorHandler.handleError(error));
+      }).finally(() => setIsRefining(false));
+      return;
+    }
+
+    try {
+      refinePrompt(prompt);
+    } catch (error) {
+      setIsRefining(false);
+      toast.error(ApiErrorHandler.handleError(error));
+    }
   };
 
   const paletteSettings = (): ImagePaletteSettings => ({
@@ -98,6 +196,7 @@ export const ArtControls: React.FC = () => {
     max_colors: paletteMode === 'maximum' || paletteMode === 'extract' ? maxColors : null,
     dither: paletteDither,
     preserve_alpha: preserveAlpha,
+    source_reference: paletteMode === 'fixed' ? paletteSourceReference : null,
   });
 
   const updatePaletteColors = (colors: string[]) => {
@@ -105,11 +204,26 @@ export const ArtControls: React.FC = () => {
     yPrompt?.set('paletteColors', colors);
   };
 
+  const extractImagePalette = async (reference: ProjectReference): Promise<number> => {
+    const extracted = await projectsApi.extractReferencePalette(
+      reference.project_id,
+      reference.id,
+      maxColors,
+    );
+    setPaletteMode('fixed');
+    yPrompt?.set('paletteMode', 'fixed');
+    updatePaletteColors(extracted.colors);
+    setPaletteSourceReference(extracted.source_reference);
+    yPrompt?.set('paletteSourceReference', extracted.source_reference);
+    return extracted.colors.length;
+  };
+
   const promote = (data: string, settings: ImagePaletteSettings) => {
     if (targetWorktree === 'experimental') {
       const proposalId = `art-${Date.now()}`;
       const proposals = yExperimental.get('proposals') as any;
       proposals.set(proposalId, {
+        extensionId: 'art',
         type: 'image_generate',
         data: data,
         confidence: 1.0,
@@ -126,6 +240,8 @@ export const ArtControls: React.FC = () => {
     yImage.set('baseImageData', data);
     // Clear canvas objects when promoting new base image
     yImage.set('canvasData', JSON.stringify({ version: "5.3.0", objects: [] }));
+    yImage.delete('documentBounds');
+    yImage.delete('generationBounds');
     toast.success('Promoted to canvas');
 
     if (yHistory) {
@@ -179,26 +295,22 @@ export const ArtControls: React.FC = () => {
     );
     const bitmap = await createImageBitmap(imageBlob);
     try {
+      if (bitmap.width < 1 || bitmap.height < 1 || bitmap.width > 8192 || bitmap.height > 8192) {
+        throw new Error('Reference image dimensions must be between 1 and 8192 pixels.');
+      }
       const canvas = document.createElement('canvas');
-      canvas.width = 512;
-      canvas.height = 512;
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
       const context = canvas.getContext('2d');
       if (!context) throw new Error('Could not create an image canvas.');
 
-      const scale = Math.min(512 / bitmap.width, 512 / bitmap.height);
-      const width = Math.round(bitmap.width * scale);
-      const height = Math.round(bitmap.height * scale);
-      context.drawImage(
-        bitmap,
-        Math.floor((512 - width) / 2),
-        Math.floor((512 - height) / 2),
-        width,
-        height,
-      );
+      context.drawImage(bitmap, 0, 0);
       const imageBase64 = canvas.toDataURL('image/png').split(',')[1];
       if (!imageBase64) throw new Error('Could not encode the reference image.');
       yImage.set('baseImageData', imageBase64);
       yImage.set('canvasData', JSON.stringify({ version: '5.3.0', objects: [] }));
+      yImage.delete('documentBounds');
+      yImage.delete('generationBounds');
       yHistory?.push([{
         type: 'reference',
         label: reference.original_filename,
@@ -215,32 +327,19 @@ export const ArtControls: React.FC = () => {
 
   const models = [
     { id: 'sdxl', name: 'Stable Diffusion XL', description: 'Fast, high quality' },
-    { id: 'flux', name: 'FLUX.2-Klein', description: 'State-of-the-art detail' },
+    { id: 'flux', name: 'FLUX.1 Schnell', description: 'State-of-the-art detail' },
   ];
 
   return (
-    <div className="flex flex-col h-full bg-studio-panel overflow-hidden">
-      {/* Main Collapsible Sidebar */}
-      <CollapsibleSidebar
-        title="Art Studio"
-        icon={Wand2}
-        defaultCollapsed={false}
-        minWidth={180}
-        maxWidth={280}
-        className="flex-shrink-0"
-      >
-        <div className="p-3 space-y-4">
-          {/* Tool Selection Section */}
-          <SidebarSection title="Tools" icon={Wand2}>
-            <ArtToolLookup
-              activeTool={selectedTool}
-              onToolSelect={setSelectedTool}
-              showCompact={false}
-            />
-          </SidebarSection>
-
+    <div className="h-full min-h-0 overflow-y-auto custom-scrollbar bg-studio-panel">
+      <DockSectionStack storageKey="studio-art-sections:v1">
           <SidebarSection title="Project References" icon={FolderOpen}>
-            <ProjectReferenceLibrary onUseImageReference={openImageReference} />
+            <ProjectReferenceLibrary
+              onProjectChange={activateProject}
+              onBeforeExport={flushPersistence}
+              onUseImageReference={openImageReference}
+              onExtractImagePalette={extractImagePalette}
+            />
           </SidebarSection>
 
           {/* Model Selection Section */}
@@ -251,28 +350,24 @@ export const ArtControls: React.FC = () => {
               stateKey="model"
               options={models}
             />
+            {(providerId === null || providerId === 'diffusers') && (model === 'flux' || model === 'sdxl') && (
+              <details className="mt-3 rounded border border-studio-border bg-studio-panel">
+                <summary className="cursor-pointer list-none px-2 py-1.5 text-[10px] font-bold uppercase tracking-wider text-studio-text-dim hover:bg-studio-hover">
+                  Model options
+                </summary>
+                {model === 'flux' && (
+                  <div className="border-t border-blue-900/30 p-2">
+                    <StudioToggle label="Ultra Detail" yMap={yPrompt} stateKey="ultra_detail" />
+                  </div>
+                )}
+                {model === 'sdxl' && (
+                  <div className="border-t border-orange-900/30 p-2">
+                    <StudioToggle label="Fast Mode" yMap={yPrompt} stateKey="fast_mode" />
+                  </div>
+                )}
+              </details>
+            )}
           </SidebarSection>
-
-          {/* Model-Specific Tools */}
-          {model === 'flux' && (
-            <SidebarSection title="Flux Tools" icon={Globe}>
-              <div className="bg-blue-900/10 border border-blue-900/30 rounded p-3 flex flex-col gap-2">
-                <label className="text-[9px] font-bold text-blue-400 uppercase tracking-widest">Flux Tools</label>
-                <StudioToggle label="Ultra Detail" yMap={yPrompt} stateKey="ultra_detail" />
-                <StudioToggle label="Pro Refiner" yMap={yPrompt} stateKey="pro_refiner" />
-              </div>
-            </SidebarSection>
-          )}
-
-          {model === 'sdxl' && (
-            <SidebarSection title="SDXL Optimizers" icon={FlaskConical}>
-              <div className="bg-orange-900/10 border border-orange-900/30 rounded p-3 flex flex-col gap-2">
-                <label className="text-[9px] font-bold text-orange-400 uppercase tracking-widest">SDXL Optimizers</label>
-                <StudioToggle label="Fast Mode" yMap={yPrompt} stateKey="fast_mode" />
-                <StudioToggle label="High VRAM" yMap={yPrompt} stateKey="high_vram" />
-              </div>
-            </SidebarSection>
-          )}
 
           {/* Generation Controls Section */}
           <SidebarSection title="Generation" icon={Wand2}>
@@ -285,10 +380,12 @@ export const ArtControls: React.FC = () => {
                     onClick={handleRefine}
                     disabled={!prompt.trim() || isRefining}
                     className={`flex items-center gap-1.5 px-2 py-1 rounded text-[9px] font-bold transition-all ${isRefining ? 'bg-studio-accent/20 text-studio-accent animate-pulse' : 'bg-studio-accent/10 text-studio-accent hover:bg-studio-accent hover:text-white'}`}
-                    title="Enhance prompt details"
+                    title={localTextProfile
+                      ? `Refine with ${localTextProfile.name}`
+                      : 'Expand using built-in preset terms; no AI model is called'}
                   >
                     {isRefining ? <Loader2 size={10} className="animate-spin" /> : <Wand2 size={10} />}
-                    <span>ENHANCE</span>
+                    <span>{localTextProfile ? 'AI ENHANCE' : 'EXPAND'}</span>
                   </button>
                 </div>
                 <textarea 
@@ -339,32 +436,42 @@ export const ArtControls: React.FC = () => {
                         const mode = event.target.value as PaletteMode;
                         setPaletteMode(mode);
                         yPrompt?.set('paletteMode', mode);
+                        if (mode !== 'fixed') {
+                          setPaletteSourceReference(null);
+                          yPrompt?.delete('paletteSourceReference');
+                        }
                       }}
-                      className="bg-black/40 border border-studio-border rounded px-2 py-1 text-xs normal-case"
+                      className="studio-native-select rounded px-2 py-1 text-xs normal-case"
                     >
                       <option value="off">Unrestricted</option>
                       <option value="maximum">Maximum colors</option>
-                      <option value="extract">Extract from generated image</option>
+                      <option value="extract">Extract a palette from the generated image</option>
                       <option value="fixed">Fixed palette</option>
                     </select>
                   </label>
 
-                  {(paletteMode === 'maximum' || paletteMode === 'extract') && (
-                    <label className="flex flex-col gap-1 text-[10px] font-bold text-studio-text-dim uppercase tracking-wider">
-                      Maximum colors (1-256)
-                      <input
-                        type="number"
-                        min={1}
-                        max={256}
-                        value={maxColors}
-                        onChange={(event) => {
-                          const count = Math.min(256, Math.max(1, Number(event.target.value) || 1));
-                          setMaxColors(count);
-                          yPrompt?.set('paletteMaxColors', count);
-                        }}
-                        className="bg-black/40 border border-studio-border rounded px-2 py-1 text-xs"
-                      />
-                    </label>
+                  <label className="flex flex-col gap-1 text-[10px] font-bold text-studio-text-dim uppercase tracking-wider">
+                    {paletteMode === 'maximum' || paletteMode === 'extract'
+                      ? 'Maximum colors (1-256)'
+                      : 'Colors to extract from reference (1-256)'}
+                    <input
+                      type="number"
+                      min={1}
+                      max={256}
+                      value={maxColors}
+                      onChange={(event) => {
+                        const count = Math.min(256, Math.max(1, Number(event.target.value) || 1));
+                        setMaxColors(count);
+                        yPrompt?.set('paletteMaxColors', count);
+                      }}
+                      className="bg-black/40 border border-studio-border rounded px-2 py-1 text-xs"
+                    />
+                  </label>
+
+                  {paletteSourceReference && paletteMode === 'fixed' && (
+                    <p className="text-[9px] leading-relaxed text-studio-text-dim">
+                      Extracted from {paletteSourceReference.original_filename}; applied as fixed output colors. The reference image is not sent to generation.
+                    </p>
                   )}
 
                   {paletteMode === 'fixed' && (
@@ -436,12 +543,41 @@ export const ArtControls: React.FC = () => {
                     </>
                   )}
                   <p className="text-[9px] leading-relaxed text-studio-text-dim">
-                    Limits are enforced on the exported image after generation.
+                    Image references are only sampled when you choose “Use palette” in the reference library. Output color constraints are applied after generation.
                   </p>
                 </div>
               </SidebarSection>
 
-              {/* Generate Button */}
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-studio-text-dim">
+                  Output variations
+                </span>
+                <div role="group" aria-label="Number of output variations" className="flex gap-1">
+                  {[1, 4, 9].map(count => (
+                    <button
+                      key={count}
+                      type="button"
+                      aria-pressed={numVariations === count}
+                      title={`Generate ${count} variation${count === 1 ? '' : 's'}`}
+                      onClick={() => setNumVariations(count)}
+                      className={`min-w-7 rounded px-2 py-1 text-[9px] font-bold ${
+                        numVariations === count
+                          ? 'bg-studio-accent text-white'
+                          : 'bg-black/20 text-studio-text-dim hover:bg-studio-hover'
+                      }`}
+                    >
+                      {count}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Generate and unavailable feature controls */}
+              {generationBounds && (
+                <p className="rounded border border-studio-border bg-studio-background px-2 py-1.5 text-[10px] leading-relaxed text-studio-text-dim">
+                  Selected layer bounds: {generationBounds.width} × {generationBounds.height}px. Generation uses this resolution; each side must be 64–2048px and divisible by 8.
+                </p>
+              )}
               <button 
                 onClick={handleGenerate}
                 disabled={!prompt.trim() && !isGenerating}
@@ -449,12 +585,15 @@ export const ArtControls: React.FC = () => {
               >
                 {isGenerating ? 'STOP' : 'GENERATE'}
               </button>
+              {generationError && (
+                <ThemedAlert variant="destructive" className="p-2 text-xs">{generationError}</ThemedAlert>
+              )}
               <label className="flex items-center justify-between text-[9px] font-bold uppercase text-studio-text-dim">
                 Output target
                 <select
                   value={targetWorktree}
                   onChange={event => setTargetWorktree(event.target.value as 'main' | 'experimental')}
-                  className="bg-black/40 border border-studio-border rounded px-2 py-1 text-xs normal-case"
+                  className="studio-native-select rounded px-2 py-1 text-xs normal-case"
                 >
                   <option value="main">Main canvas</option>
                   <option value="experimental">Experimental review</option>
@@ -463,35 +602,37 @@ export const ArtControls: React.FC = () => {
             </div>
           </SidebarSection>
 
-          {/* Variations Section */}
-          <SidebarSection title="Variations" icon={ThumbsUp}>
-            <div className="flex flex-col gap-2 flex-1">
-              <div className="flex items-center justify-between">
-                <label className="text-[10px] font-bold text-studio-text-dim uppercase tracking-wider">Variations</label>
-                <div className="flex gap-1">
-                  {[1, 4, 9].map(n => (
-                    <button key={n} onClick={() => setNumVariations(n)} className={`px-2 py-0.5 text-[9px] rounded ${numVariations === n ? 'bg-studio-accent text-white' : 'bg-black/20 text-studio-text-dim'}`}>{n}</button>
+          {(isGenerating || variations.some(Boolean)) && (
+            <SidebarSection
+              title="Generated Variations"
+              icon={ThumbsUp}
+              attentionKey={generationRevision > 0 ? generationRevision : undefined}
+            >
+              <div className="flex flex-col gap-2 flex-1">
+                <div className={`grid gap-2 flex-1 overflow-y-auto content-start ${numVariations === 1 ? 'grid-cols-1' : numVariations <= 4 ? 'grid-cols-2' : 'grid-cols-3'}`}>
+                  {new Array(numVariations).fill(0).map((_, i) => (
+                    <div key={i} className="aspect-square bg-black/40 rounded border border-studio-border relative overflow-hidden flex items-center justify-center">
+                      {variations[i] ? (
+                        <>
+                          <img src={`data:image/png;base64,${variations[i]}`} className="w-full h-full object-contain" alt={`Generated variation ${i + 1}`} />
+                          <button
+                            type="button"
+                            aria-label={`Use generated variation ${i + 1}`}
+                            title={`Use variation ${i + 1} on the canvas`}
+                            onClick={() => promote(variations[i], variationSettings[i] || paletteSettings())}
+                            className="absolute inset-0 bg-black/60 opacity-0 hover:opacity-100 focus-visible:opacity-100 transition-opacity flex items-center justify-center"
+                          >
+                            <ThumbsUp size={14} className="text-white" />
+                          </button>
+                        </>
+                      ) : isGenerating && <Loader2 size={12} className="animate-spin text-studio-accent" />}
+                    </div>
                   ))}
                 </div>
               </div>
-              <div className={`grid gap-2 flex-1 overflow-y-auto content-start ${numVariations === 1 ? 'grid-cols-1' : numVariations <= 4 ? 'grid-cols-2' : 'grid-cols-3'}`}>
-                {new Array(numVariations).fill(0).map((_, i) => (
-                  <div key={i} className="aspect-square bg-black/40 rounded border border-studio-border relative overflow-hidden flex items-center justify-center">
-                    {variations[i] ? (
-                      <>
-                        <img src={`data:image/png;base64,${variations[i]}`} className="w-full h-full object-contain" alt="" />
-                        <button onClick={() => promote(variations[i], variationSettings[i] || paletteSettings())} className="absolute inset-0 bg-black/60 opacity-0 hover:opacity-100 transition-opacity flex items-center justify-center">
-                          <ThumbsUp size={14} className="text-white" />
-                        </button>
-                      </>
-                    ) : isGenerating && <Loader2 size={12} className="animate-spin text-studio-accent" />}
-                  </div>
-                ))}
-              </div>
-            </div>
-          </SidebarSection>
-        </div>
-      </CollapsibleSidebar>
+            </SidebarSection>
+          )}
+      </DockSectionStack>
     </div>
   );
 };

@@ -1,34 +1,14 @@
 import React, { useState, useCallback, useEffect } from 'react';
-import { ToolType, ToolDefinition, ToolSettings } from './types';
-import { useDynamicToolRegistry } from './DynamicToolRegistry';
-
-interface Plugin {
-  id: string;
-  name: string;
-  version: string;
-  description: string;
-  author: string;
-  tools: ToolDefinition[];
-  components: Array<{
-    id: string;
-    name: string;
-    component: React.ComponentType<any>;
-    category: string;
-    settings: any;
-  }>;
-  hooks: {
-    onCanvasInit?: (canvas: any) => void;
-    onToolChange?: (tool: ToolType) => void;
-    onSettingsChange?: (settings: ToolSettings) => void;
-  };
-}
+import { ToolType } from './types';
+import { useDynamicToolRegistry } from './DynamicToolRegistryContext';
+import { PluginSystemContext, type Plugin } from './PluginSystemContext';
 
 interface PluginSystemProps {
   children: React.ReactNode;
 }
 
 const PluginSystem: React.FC<PluginSystemProps> = ({ children }) => {
-  const { registry, registerTool, unregisterTool } = useDynamicToolRegistry();
+  const { registerTool, unregisterTool } = useDynamicToolRegistry();
   const [plugins, setPlugins] = useState<Plugin[]>([]);
   const [activePlugins, setActivePlugins] = useState<Set<string>>(new Set());
 
@@ -104,22 +84,10 @@ const PluginSystem: React.FC<PluginSystemProps> = ({ children }) => {
 
   // Load plugin from URL
   const loadPluginFromUrl = useCallback(async (url: string) => {
-    try {
-      const response = await fetch(url);
-      const pluginData: Plugin = await response.json();
-      
-      // Validate plugin structure
-      if (!pluginData.id || !pluginData.name || !pluginData.tools) {
-        throw new Error('Invalid plugin structure');
-      }
-      
-      registerPlugin(pluginData);
-      return pluginData;
-    } catch (error) {
-      console.error('Failed to load plugin:', error);
-      throw error;
-    }
-  }, [registerPlugin]);
+    throw new Error(
+      `URL plugin loading is disabled; install a trusted plugin manifest instead (${url})`,
+    );
+  }, []);
 
   // Unload plugin
   const unloadPlugin = useCallback((pluginId: string) => {
@@ -257,44 +225,6 @@ const PluginSystem: React.FC<PluginSystemProps> = ({ children }) => {
       {children}
     </PluginSystemContext.Provider>
   );
-};
-
-// Context for plugin system
-const PluginSystemContext = React.createContext<{
-  plugins: Plugin[];
-  activePlugins: Set<string>;
-  registerPlugin: (plugin: Plugin) => void;
-  unregisterPlugin: (pluginId: string) => void;
-  activatePlugin: (pluginId: string) => void;
-  deactivatePlugin: (pluginId: string) => void;
-  getAllPlugins: () => Plugin[];
-  getActivePlugins: () => Plugin[];
-  getPlugin: (pluginId: string) => Plugin | undefined;
-  isPluginActive: (pluginId: string) => boolean;
-  loadPluginFromUrl: (url: string) => Promise<Plugin>;
-  unloadPlugin: (pluginId: string) => void;
-  exportPluginConfig: () => { plugins: Plugin[], activePlugins: string[] };
-  importPluginConfig: (config: { plugins: Plugin[], activePlugins: string[] }) => void;
-}>({
-  plugins: [],
-  activePlugins: new Set(),
-  registerPlugin: () => {},
-  unregisterPlugin: () => {},
-  activatePlugin: () => {},
-  deactivatePlugin: () => {},
-  getAllPlugins: () => [],
-  getActivePlugins: () => [],
-  getPlugin: () => undefined,
-  isPluginActive: () => false,
-  loadPluginFromUrl: async () => { throw new Error('Not implemented'); },
-  unloadPlugin: () => {},
-  exportPluginConfig: () => ({ plugins: [], activePlugins: [] }),
-  importPluginConfig: () => {}
-});
-
-// Hook to use plugin system
-export const usePluginSystem = () => {
-  return React.useContext(PluginSystemContext);
 };
 
 export default PluginSystem;

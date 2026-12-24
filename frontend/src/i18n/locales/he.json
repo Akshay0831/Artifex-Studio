@@ -6,11 +6,8 @@
     "error": "אירעה שגיאה",
     "retry": "נסה שוב"
   },
-  
   "navigation": {
     "home": "בית",
-    "imageEditor": "עורך תמונות",
-    "audioMixer": "מעבד אודיו",
     "chat": "צ'אט",
     "settings": "הגדרות",
     "help": "עזרה",
@@ -19,9 +16,8 @@
     "newProject": "פרויקט חדש",
     "openProject": "פתיחת פרויקט"
   },
-  
   "production": {
-    "dashboard": "לוח בקרת הפקה",
+    "title": "לוח בקרת הפקה",
     "lastUpdated": "עודכן לאחרונה",
     "refresh": "רענון",
     "systemHealth": "בריאות המערכת",

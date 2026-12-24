@@ -1,6 +1,7 @@
-import React, { createContext, useContext, useReducer, useEffect, ReactNode } from 'react'
+import React, { useCallback, useReducer, useEffect, useRef, type ReactNode } from 'react'
 import { ApiProfile, ApiKeyState } from '../../types/api'
 import { ApiErrorHandler } from '../../utils/apiErrorHandler'
+import { ApiKeyContext, type ApiKeyAction, type ApiKeyContextType } from './ApiKeyContextValue'
 
 // Extended Error type with API response
 interface ApiError extends Error {
@@ -10,32 +11,18 @@ interface ApiError extends Error {
   };
 }
 
-interface ApiKeyContextType {
-  state: ApiKeyState
-  dispatch: React.Dispatch<ApiKeyAction>
-  setCurrentProfile: (profileId: string) => void
-  addProfile: (profile: Omit<ApiProfile, 'id'>) => Promise<ApiProfile>
-  updateProfile: (profileId: string, updates: Partial<ApiProfile>) => Promise<ApiProfile>
-  deleteProfile: (profileId: string) => Promise<void>
-  refreshProfiles: () => Promise<void>
-  isLoading: boolean
-  error: string | null
-}
-
-type ApiKeyAction =
-  | { type: 'SET_PROFILES'; payload: ApiProfile[] }
-  | { type: 'SET_CURRENT_PROFILE'; payload: string }
-  | { type: 'ADD_PROFILE'; payload: ApiProfile }
-  | { type: 'UPDATE_PROFILE'; payload: { id: string; updates: Partial<ApiProfile> } }
-  | { type: 'DELETE_PROFILE'; payload: string }
-  | { type: 'SET_LOADING'; payload: boolean }
-  | { type: 'SET_ERROR'; payload: string | null }
-
 const initialState: ApiKeyState = {
   profiles: {},
   currentProfile: null,
   isLoading: false,
   error: null
+}
+
+function isApiProfileResponse(value: unknown): value is { profiles: ApiProfile[] } {
+  return typeof value === 'object' &&
+    value !== null &&
+    'profiles' in value &&
+    Array.isArray(value.profiles)
 }
 
 function apiKeyReducer(state: ApiKeyState, action: ApiKeyAction): ApiKeyState {
@@ -47,7 +34,8 @@ function apiKeyReducer(state: ApiKeyState, action: ApiKeyAction): ApiKeyState {
           acc[profile.id] = profile
           return acc
         }, {} as Record<string, ApiProfile>),
-        isLoading: false
+        isLoading: false,
+        error: null
       }
     case 'SET_CURRENT_PROFILE':
       return {
@@ -104,18 +92,24 @@ interface ApiKeyProviderProps {
 
 export const ApiKeyProvider: React.FC<ApiKeyProviderProps> = ({ children }) => {
   const [state, dispatch] = useReducer(apiKeyReducer, initialState)
+  const refreshController = useRef<AbortController | null>(null)
 
-  // Load profiles on mount
-  useEffect(() => {
-    refreshProfiles()
-  }, [])
-
-  const refreshProfiles = async () => {
+  const refreshProfiles = useCallback(async () => {
+    refreshController.current?.abort()
+    const controller = new AbortController()
+    refreshController.current = controller
     dispatch({ type: 'SET_LOADING', payload: true })
+    const timeout = window.setTimeout(() => controller.abort(), 15000)
+
     try {
-      const response = await fetch('/api/api-management/profiles')
+      const response = await fetch('/api/api-management/profiles', {
+        signal: controller.signal,
+      })
       if (response.ok) {
-        const data = await response.json()
+        const data: unknown = await response.json()
+        if (!isApiProfileResponse(data)) {
+          throw new Error('The backend returned an invalid API profile list.')
+        }
         dispatch({ type: 'SET_PROFILES', payload: data.profiles })
       } else {
         const error = new Error('Failed to load API profiles') as ApiError
@@ -123,9 +117,28 @@ export const ApiKeyProvider: React.FC<ApiKeyProviderProps> = ({ children }) => {
         dispatch({ type: 'SET_ERROR', payload: ApiErrorHandler.handleError(error) })
       }
     } catch (error) {
+      if (refreshController.current !== controller) return
+      if (controller.signal.aborted) {
+        dispatch({
+          type: 'SET_ERROR',
+          payload: 'Loading API profiles timed out. Check the backend connection and try again.',
+        })
+        return
+      }
       dispatch({ type: 'SET_ERROR', payload: ApiErrorHandler.handleError(error) })
+    } finally {
+      window.clearTimeout(timeout)
+      if (refreshController.current === controller) refreshController.current = null
     }
-  }
+  }, [])
+
+  useEffect(() => {
+    void refreshProfiles()
+    return () => {
+      refreshController.current?.abort()
+      refreshController.current = null
+    }
+  }, [refreshProfiles])
 
   const setCurrentProfile = (profileId: string) => {
     dispatch({ type: 'SET_CURRENT_PROFILE', payload: profileId })
@@ -226,13 +239,4 @@ export const ApiKeyProvider: React.FC<ApiKeyProviderProps> = ({ children }) => {
       {children}
     </ApiKeyContext.Provider>
   )
-}
-
-export const ApiKeyContext = createContext<ApiKeyContextType | undefined>(undefined)
-export const useApiKey = () => {
-  const context = useContext(ApiKeyContext)
-  if (context === undefined) {
-    throw new Error('useApiKey must be used within an ApiKeyProvider')
-  }
-  return context
 }

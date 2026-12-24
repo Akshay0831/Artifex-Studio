@@ -1,0 +1,57 @@
+{
+  "title": "Image Editor",
+  "tools": {
+    "brush": "Brush",
+    "eraser": "Eraser",
+    "fill": "Fill",
+    "crop": "Crop",
+    "transform": "Transform",
+    "select": "Select"
+  },
+  "layers": {
+    "title": "Layers",
+    "add": "Add Layer",
+    "delete": "Delete Layer",
+    "duplicate": "Duplicate Layer",
+    "moveUp": "Move Up",
+    "moveDown": "Move Down",
+    "visibility": "Toggle Visibility",
+    "opacity": "Opacity",
+    "merge": "Merge Layers",
+    "select": "Select",
+    "selectMultiple": "Select Multiple",
+    "noLayers": "No Layers",
+    "stroke": "Stroke",
+    "layer": "Layer",
+    "image": "Image"
+  },
+  "generation": {
+    "title": "AI Generation",
+    "prompt": "Prompt",
+    "generate": "Generate",
+    "cancel": "Cancel",
+    "regenerate": "Regenerate",
+    "style": "Style",
+    "quality": "Quality",
+    "size": "Size"
+  },
+  "export": {
+    "title": "Export Image",
+    "format": "Format",
+    "png": "PNG",
+    "jpeg": "JPEG",
+    "gif": "GIF",
+    "svg": "SVG",
+    "webp": "WebP",
+    "quality": "Quality",
+    "scale": "Scale",
+    "background": "Background",
+    "transparent": "Transparent",
+    "white": "White",
+    "black": "Black",
+    "custom": "Custom",
+    "download": "Download",
+    "preview": "Preview"
+  },
+  "navigationLabel": "Art Studio"
+}

@@ -1,0 +1,14 @@
+.audio-zone-block,
+.audio-zone-resize,
+.audio-piano-note {
+  touch-action: none;
+  user-select: none;
+}
+
+.audio-sync-vertical-scrollbar {
+  scrollbar-width: none;
+}
+
+.audio-sync-vertical-scrollbar::-webkit-scrollbar {
+  display: none;
+}

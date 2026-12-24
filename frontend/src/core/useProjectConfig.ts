@@ -1,22 +1,26 @@
 import { useCallback, useEffect, useState } from 'react';
 import * as Y from 'yjs';
 import { useStudioStore } from './useStudioStore';
+import { ApiErrorHandler } from '../utils/apiErrorHandler';
 
 /**
  * Hook for managing project settings and cross-modal state.
  */
 export const useProjectConfig = () => {
-  const { 
-    yProjectConfig, 
-    yImage, 
-    yAudio, 
-    sendMessage, 
-    lastMessage 
+  const {
+    yProjectConfig,
+    featureMaps,
+    extensions,
+    sendMessage,
+    lastMessage,
   } = useStudioStore();
 
   const [stylePreset, setStylePreset] = useState(yProjectConfig.get('stylePreset') as string);
   const [autoSyncAudio, setAutoSyncAudio] = useState(yProjectConfig.get('autoSyncAudio') as boolean);
   const [sceneMetadata, setSceneMetadata] = useState<any>((yProjectConfig.get('sceneMetadata') as Y.Map<any>)?.toJSON() || {});
+  const [isAnalyzingScene, setIsAnalyzingScene] = useState(false);
+  const [sceneAnalysisError, setSceneAnalysisError] = useState<string | null>(null);
+  const [sceneAnalysisRevision, setSceneAnalysisRevision] = useState(0);
 
   useEffect(() => {
     const update = () => {
@@ -41,39 +45,76 @@ export const useProjectConfig = () => {
   }, [sendMessage, stylePreset]);
 
   const analyzeScene = useCallback(() => {
-    const baseImage = yImage.get('baseImageData');
-    if (!baseImage) return;
+    const imageData = extensions
+      .map(extension => extension.getSceneAnalysisInput?.(featureMaps[extension.stateKey]))
+      .find((value): value is string => typeof value === 'string' && value.length > 0);
+    if (!imageData) {
+      setSceneAnalysisError('Add an image to the canvas before requesting scene analysis.');
+      return;
+    }
 
-    sendMessage({
-      type: 'analyze_scene',
-      image_b64: baseImage
-    });
-  }, [sendMessage, yImage]);
+    try {
+      sendMessage({
+        type: 'analyze_scene',
+        image_b64: imageData
+      });
+      setSceneAnalysisError(null);
+      setIsAnalyzingScene(true);
+    } catch (error) {
+      setSceneAnalysisError(ApiErrorHandler.handleError(error));
+      setIsAnalyzingScene(false);
+    }
+  }, [sendMessage, extensions, featureMaps]);
 
   // Handle incoming analysis results
   useEffect(() => {
     if (lastMessage?.type === 'scene_analysis_complete') {
-      const { analysis } = lastMessage;
-      
-      const metadataMap = yProjectConfig.get('sceneMetadata') as any;
+      setIsAnalyzingScene(false);
+      setSceneAnalysisError(null);
+      const analysis = lastMessage.analysis;
+      if (typeof analysis !== 'object' || analysis === null || Array.isArray(analysis)) {
+        setSceneAnalysisError('Scene analysis returned an invalid response.');
+        return;
+      }
+
+      const metadataMap = yProjectConfig.get('sceneMetadata');
+      if (!(metadataMap instanceof Y.Map)) {
+        setSceneAnalysisError('Project scene metadata is unavailable.');
+        return;
+      }
       Object.entries(analysis).forEach(([key, val]) => {
         metadataMap.set(key, val);
       });
+      setSceneAnalysisRevision(revision => revision + 1);
 
-      // If auto-sync is on, update audio settings
-      if (autoSyncAudio && analysis.suggested_audio_config) {
-        const audioConfig = analysis.suggested_audio_config;
-        if (audioConfig.mood) yAudio.set('mood', audioConfig.mood);
-        if (audioConfig.composer) yAudio.set('composer', audioConfig.composer);
-        if (audioConfig.bpm) yAudio.set('bpm', audioConfig.bpm);
+      try {
+        extensions.forEach(extension => {
+          extension.onSceneAnalysis?.(
+            analysis,
+            featureMaps[extension.stateKey],
+            yProjectConfig,
+          );
+        });
+      } catch (error) {
+        setSceneAnalysisError(ApiErrorHandler.handleError(error));
       }
+    } else if (lastMessage?.type === 'error' && lastMessage.operation === 'analyze_scene') {
+      setIsAnalyzingScene(false);
+      setSceneAnalysisError(ApiErrorHandler.handleError(
+        typeof lastMessage.message === 'string'
+          ? { message: lastMessage.message, request_id: lastMessage.request_id }
+          : new Error('Scene analysis failed.'),
+      ));
     }
-  }, [lastMessage, autoSyncAudio, yProjectConfig, yAudio]);
+  }, [lastMessage, yProjectConfig, extensions, featureMaps]);
 
   return {
     stylePreset,
     autoSyncAudio,
     sceneMetadata,
+    isAnalyzingScene,
+    sceneAnalysisError,
+    sceneAnalysisRevision,
     updateConfig,
     refinePrompt,
     analyzeScene

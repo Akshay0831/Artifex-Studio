@@ -1,19 +1,31 @@
+import asyncio
+import base64
 import logging
+import time
 import torch
-from typing import Dict, Optional, Any, Callable, List
+from typing import Dict, Optional, Any, Callable, List, Tuple, cast
 
 from config.config import Settings
 settings = Settings()
 from inference_dispatcher import dispatcher
 from utils.telemetry import trace_performance
 from utils.cache import generation_cache
-from utils.encoding import pil_to_base64, base64_to_pil
+from utils.encoding import pil_to_base64
 from models.request_schemas import ImagePaletteSettings
 from services.palette_service import palette_service
+from services.exact_slot_service import exact_slot_service, ExactSlotError
+from services.generation_provider import (
+    ComfyImageProvider,
+    DiffusersImageProvider,
+    GenerationProviderError,
+    GenerationProviderRequest,
+    GenerationProviderResult,
+    generation_provider_registry,
+)
 
 # Use our real AI implementations instead of mocks
-from ai_models.model_manager import ModelManager, get_model_manager
-from ai_models.device_utils import DeviceUtils, get_device
+from ai_models.model_manager import ModelManager
+from ai_models.device_utils import get_device
 from ai_models.model_types import ModelType, QuantizationType
 
 # Mock feedback integration for now (we'll implement this properly later)
@@ -29,6 +41,10 @@ from utils.base_service import BaseStudioService
 
 logger = logging.getLogger("studio.backend.art_service")
 
+class ImageInpaintingUnavailableError(NotImplementedError):
+    """Raised because no configured image inpainting backend is implemented."""
+
+
 class ArtService(BaseStudioService):
     def __init__(self):
         super().__init__("art")
@@ -38,6 +54,64 @@ class ArtService(BaseStudioService):
         
         # Register batch handlers
         batch_processor.register_handler("generate_image", self._handle_batch_generate)
+
+        generation_provider_registry.register(
+            DiffusersImageProvider(
+                generate_callback=self._generate_diffusers_provider,
+                batch_callback=self._generate_diffusers_provider_batch,
+            )
+        )
+        generation_provider_registry.register(ComfyImageProvider())
+
+    async def _generate_diffusers_provider(
+        self, request: GenerationProviderRequest
+    ) -> GenerationProviderResult:
+        model_name = request.config.get("model", "sdxl").upper()
+        model_type = getattr(ModelType, model_name, ModelType.SDXL)
+        result = await self._generate_local(
+            request.prompt,
+            request.seed,
+            request.config,
+            model_type,
+            request.stream_callback,
+        )
+        return GenerationProviderResult(
+            status="completed",
+            provider_id="diffusers",
+            backend=result.get("backend", "local_gpu"),
+            image_base64=result.get("image_base64"),
+            seed=request.seed,
+            metadata=result,
+        )
+
+    async def _generate_diffusers_provider_batch(
+        self, requests: List[GenerationProviderRequest]
+    ) -> List[GenerationProviderResult]:
+        if not requests:
+            return []
+        prompt = requests[0].prompt
+        seeds = [request.seed for request in requests]
+        gen_config = requests[0].config
+        model_name = gen_config.get("model", "sdxl").upper()
+        model_type = getattr(ModelType, model_name, ModelType.SDXL)
+        results = await self._generate_batch_local(
+            prompt,
+            seeds,
+            gen_config,
+            model_type,
+            requests[0].stream_callback,
+        )
+        return [
+            GenerationProviderResult(
+                status="completed",
+                provider_id="diffusers",
+                backend=result.get("backend", "local_gpu"),
+                image_base64=result.get("image_base64"),
+                seed=request.seed,
+                metadata=result,
+            )
+            for request, result in zip(requests, results)
+        ]
 
     async def _handle_batch_generate(self, tasks: List[Any]) -> List[Any]:
         """Internal handler for BatchProcessor."""
@@ -61,6 +135,64 @@ class ArtService(BaseStudioService):
         
         return await self._generate_batch_local(prompt, seeds, gen_config, model_type, unified_stream_callback)
 
+    @staticmethod
+    def _resolve_inference_steps(gen_config: Dict[str, Any], model_type: ModelType):
+        inference_steps = gen_config.get("steps", 30)
+        if model_type == ModelType.FLUX and gen_config.get("ultra_detail"):
+            logger.info("Flux Extension | Ultra Detail enabled")
+            return int(inference_steps * 1.5)
+        if model_type == ModelType.SDXL and gen_config.get("fast_mode"):
+            logger.info("SDXL Extension | Fast Mode enabled")
+            return max(10, int(inference_steps * 0.5))
+        return inference_steps
+
+    @staticmethod
+    def _resolve_generation_dimensions(
+        gen_config: Dict[str, Any],
+    ) -> Optional[Tuple[int, int]]:
+        width = gen_config.get("width")
+        height = gen_config.get("height")
+        if width is None and height is None:
+            return None
+        if (
+            type(width) is not int
+            or type(height) is not int
+            or not 64 <= width <= 2048
+            or not 64 <= height <= 2048
+            or width % 8 != 0
+            or height % 8 != 0
+        ):
+            raise ValueError(
+                "Generation dimensions must be 64–2048 pixels per side and divisible by 8."
+            )
+        return width, height
+
+    @staticmethod
+    def _resolve_api_dimensions(gen_config: Dict[str, Any]) -> Tuple[int, int]:
+        dimensions = ArtService._resolve_generation_dimensions(gen_config)
+        size = gen_config.get("size")
+        if size is None:
+            return dimensions or (1024, 1024)
+        if not isinstance(size, str):
+            raise ValueError("Generation size must use the '<width>x<height>' format.")
+
+        parts = size.split("x")
+        if (
+            len(parts) != 2
+            or not parts[0]
+            or not parts[1]
+            or any(character not in "0123456789" for part in parts for character in part)
+        ):
+            raise ValueError("Generation size must use the '<width>x<height>' format.")
+
+        size_dimensions = ArtService._resolve_generation_dimensions({
+            "width": int(parts[0]),
+            "height": int(parts[1]),
+        })
+        if dimensions is not None and dimensions != size_dimensions:
+            raise ValueError("Generation width/height must match the configured size.")
+        return dimensions or size_dimensions or (1024, 1024)
+
     @trace_performance("generate_image")
     async def generate(
         self,
@@ -83,6 +215,61 @@ class ArtService(BaseStudioService):
             return cached_result
 
         logger.info(f"Generating image | Prompt: {prompt[:50]}... | Seed: {seed}")
+
+        exact_slot = gen_config.get("exact_slot")
+        render_scale = gen_config.get("render_scale", 1)
+
+        provider_id = gen_config.get("provider_id")
+        if provider_id in {"diffusers", "comfy"}:
+            try:
+                provider_result = await generation_provider_registry.generate(
+                    provider_id,
+                    GenerationProviderRequest(
+                        operation="generate_image",
+                        prompt=prompt,
+                        seed=seed,
+                        config=gen_config,
+                        stream_callback=stream_callback,
+                    ),
+                )
+            except GenerationProviderError as error:
+                logger.error(
+                    "Generation provider failed (%s): %s",
+                    error.code,
+                    error.message,
+                )
+                return {"error": error.message, "error_code": error.code}
+            except Exception as error:
+                logger.error("Generation provider failed: %s", error)
+                return {"error": str(error)}
+            if provider_result.error_code:
+                return {
+                    "error": provider_result.error_message
+                    or provider_result.error_code,
+                    "error_code": provider_result.error_code,
+                }
+            result = {
+                "image_base64": provider_result.image_base64,
+                "seed": seed,
+                "backend": provider_result.backend,
+                "provider": provider_result.provider_id,
+                "job_id": provider_result.job_id,
+                "metadata": provider_result.metadata,
+            }
+            try:
+                result = self._apply_exact_slot(
+                    result,
+                    exact_slot,
+                    render_scale,
+                )
+            except ExactSlotError as error:
+                return {"error": error.message, "error_code": error.code}
+            result = self._apply_palette(result, palette_settings)
+            if result and "error" not in result:
+                generation_cache.set(prompt, seed, gen_config, result)
+            return result
+        if provider_id is not None:
+            return {"error": f"Unsupported generation provider: {provider_id}"}
         
         # API key selection and routing
         from config.api_key_manager import api_key_manager
@@ -94,13 +281,31 @@ class ArtService(BaseStudioService):
         routing = await self.route_and_execute("generate_image", {"prompt": prompt, "seed": seed})
         
         if routing["backend"] == "local_gpu":
-            model_name = gen_config.get("model", "sdxl").upper()
-            model_type = getattr(ModelType, model_name, ModelType.SDXL)
-            
-            # Using the unified run_with_progress
-            # Note: _generate_local handles its own internal progress via callback_on_step_end
-            # but we can wrap it if we want simulated progress for non-callback pipelines
-            result = await self._generate_local(prompt, seed, gen_config, model_type, stream_callback)
+            provider_result = await generation_provider_registry.generate(
+                "diffusers",
+                GenerationProviderRequest(
+                    operation="generate_image",
+                    prompt=prompt,
+                    seed=seed,
+                    config=gen_config,
+                    stream_callback=stream_callback,
+                ),
+            )
+            result = {
+                "image_base64": provider_result.image_base64,
+                "seed": seed,
+                "backend": provider_result.backend,
+                "provider": provider_result.provider_id,
+                "metadata": provider_result.metadata,
+            }
+            try:
+                result = self._apply_exact_slot(
+                    result,
+                    exact_slot,
+                    render_scale,
+                )
+            except ExactSlotError as error:
+                return {"error": error.message, "error_code": error.code}
             
             result = self._apply_palette(result, palette_settings)
             if result and "error" not in result:
@@ -117,6 +322,14 @@ class ArtService(BaseStudioService):
                 "model": gen_config.get("model", current_profile.default_model)
             }
             result = await self._generate_api(api_config, stream_callback)
+            try:
+                result = self._apply_exact_slot(
+                    result,
+                    exact_slot,
+                    render_scale,
+                )
+            except ExactSlotError as error:
+                return {"error": error.message, "error_code": error.code}
             result = self._apply_palette(result, palette_settings)
             if result and "error" not in result:
                 generation_cache.set(prompt, seed, gen_config, result)
@@ -143,6 +356,49 @@ class ArtService(BaseStudioService):
             "palette": palette_metadata,
         }
 
+    @staticmethod
+    def _apply_exact_slot(
+        result: Dict[str, Any],
+        exact_slot: Optional[Dict[str, Any]],
+        render_scale: int = 1,
+    ) -> Dict[str, Any]:
+        if exact_slot is None:
+            return result
+        if not isinstance(exact_slot, dict):
+            raise ExactSlotError(
+                "invalid_exact_slot",
+                "Exact-slot settings must be an object",
+            )
+        image_base64 = result.get("image_base64")
+        if not isinstance(image_base64, str) or not image_base64:
+            raise ExactSlotError(
+                "invalid_image",
+                "Exact-slot candidate image is missing",
+            )
+        slot_result = exact_slot_service.process(
+            image_base64,
+            exact_slot,
+            render_scale,
+        )
+        metadata = result.get("metadata")
+        if not isinstance(metadata, dict):
+            metadata = {}
+        metadata = {
+            **metadata,
+            "exact_slot": {
+                "width": slot_result.width,
+                "height": slot_result.height,
+                "opaque_bounds": slot_result.opaque_bounds,
+                "resized": slot_result.resized,
+            },
+        }
+        return {
+            **result,
+            "image_base64": slot_result.image_base64,
+            "seed": result.get("seed"),
+            "metadata": metadata,
+        }
+
     @trace_performance("inpaint_image")
     async def inpaint(
         self,
@@ -153,44 +409,20 @@ class ArtService(BaseStudioService):
         gen_config: Dict[str, Any],
         stream_callback: Optional[Callable] = None
     ) -> Dict[str, Any]:
-        """Performs inpainting on a masked region."""
-        import hashlib
-        img_hash = hashlib.md5((base_image_b64 + mask_image_b64).encode()).hexdigest()
-        inpaint_config = {**gen_config, "img_hash": img_hash}
-        
-        cached_result = generation_cache.get(prompt, seed, inpaint_config)
-        if cached_result:
-            if stream_callback:
-                await stream_callback({"progress": 100, "status": "completed"})
-            return cached_result
-
-        logger.info(f"Inpainting image | Prompt: {prompt[:50]}... | Seed: {seed}")
-        
-        # API key selection and routing
-        from config.api_key_manager import api_key_manager
-        current_profile = api_key_manager.get_current_profile()
-        
-        if not current_profile:
-            return {"error": "No active API profile selected"}
-        
-        routing = await self.route_and_execute("inpaint_image", {"prompt": prompt, "seed": seed})
-        
-        if routing["backend"] == "local_gpu":
-            result = await self._inpaint_local(base_image_b64, mask_image_b64, prompt, seed, gen_config, stream_callback)
-            generation_cache.set(prompt, seed, inpaint_config, result)
-            return result
-        elif routing["backend"] == "api":
-            # Use API key for external AI service
-            api_config = {
-                "prompt": prompt,
-                "seed": seed,
-                "gen_config": gen_config,
-                "api_key": current_profile.api_key,
-                "api_type": current_profile.api_type
-            }
-            return await self._inpaint_api(api_config, stream_callback)
-        else:
-            return {"error": "Fallback inpainting not implemented", "backend": routing["backend"]}
+        """Report that image inpainting is unavailable instead of returning a fake result."""
+        logger.info(
+            "Rejected unavailable inpainting request "
+            "(base_chars=%s, mask_chars=%s, prompt_chars=%s, seed=%s, config_keys=%s, stream=%s)",
+            len(base_image_b64),
+            len(mask_image_b64),
+            len(prompt),
+            seed,
+            len(gen_config),
+            stream_callback is not None,
+        )
+        raise ImageInpaintingUnavailableError(
+            "Image inpainting is not implemented for the configured backends."
+        )
 
     async def generate_batch(
         self,
@@ -200,6 +432,8 @@ class ArtService(BaseStudioService):
         stream_callback: Optional[Callable] = None
     ) -> List[Dict[str, Any]]:
         """Generates a batch of images for the same prompt with different seeds."""
+        exact_slot = gen_config.get("exact_slot")
+        render_scale = gen_config.get("render_scale", 1)
         palette_settings = ImagePaletteSettings.model_validate(
             gen_config.get("palette", {})
         )
@@ -232,7 +466,29 @@ class ArtService(BaseStudioService):
         routing = await dispatcher.route_inference("generate_image", {"prompt": prompt, "seeds": seeds_to_generate})
         
         if routing["backend"] == "local_gpu":
-            batch_results = await self._generate_batch_local(prompt, seeds_to_generate, gen_config, model_type, stream_callback)
+            provider_results = await generation_provider_registry.generate_batch(
+                "diffusers",
+                [
+                    GenerationProviderRequest(
+                        operation="generate_image",
+                        prompt=prompt,
+                        seed=seed,
+                        config=gen_config,
+                        stream_callback=stream_callback,
+                    )
+                    for seed in seeds_to_generate
+                ],
+            )
+            batch_results = [
+                {
+                    "image_base64": result.image_base64,
+                    "seed": result.seed,
+                    "backend": result.backend,
+                    "provider": result.provider_id,
+                    "metadata": result.metadata,
+                }
+                for result in provider_results
+            ]
         else:
             batch_results = []
             for seed in seeds_to_generate:
@@ -242,6 +498,18 @@ class ArtService(BaseStudioService):
             raise RuntimeError("Image batch returned an unexpected number of results")
 
         for index, seed, result in zip(generation_indices, seeds_to_generate, batch_results):
+            try:
+                result = self._apply_exact_slot(
+                    result,
+                    exact_slot,
+                    render_scale,
+                )
+            except ExactSlotError as error:
+                result = {
+                    "error": error.message,
+                    "error_code": error.code,
+                    "seed": seed,
+                }
             result = self._apply_palette(result, palette_settings)
             generation_cache.set(prompt, seed, gen_config, result)
             results[index] = result
@@ -258,24 +526,18 @@ class ArtService(BaseStudioService):
         stream_callback: Optional[Callable] = None
     ) -> List[Dict[str, Any]]:
         """Local GPU batch generation."""
-        diffusion_pipeline = self.model_manager.GetPipeline(
-            model_type, 
-            pipeline_type="txt2img",
-            quantization=QuantizationType.NONE
+        diffusion_pipeline = cast(
+            Callable[..., Any],
+            self.model_manager.GetPipeline(
+                model_type,
+                pipeline_type="txt2img",
+                quantization=QuantizationType.NONE
+            ),
         )
         
-        inference_steps = gen_config.get("steps", 30)
+        inference_steps = self._resolve_inference_steps(gen_config, model_type)
+        dimensions = self._resolve_generation_dimensions(gen_config)
         num_images = len(seeds)
-        
-        # Apply model-specific tools
-        if model_type == ModelType.FLUX:
-            if gen_config.get("ultra_detail"):
-                logger.info("Flux Extension | Ultra Detail enabled")
-                inference_steps = int(inference_steps * 1.5)
-        elif model_type == ModelType.SDXL:
-            if gen_config.get("fast_mode"):
-                logger.info("SDXL Extension | Fast Mode enabled")
-                inference_steps = max(10, int(inference_steps * 0.5))
 
         def callback_on_step_end(pipe, i, t, callback_kwargs):
             if stream_callback:
@@ -290,12 +552,15 @@ class ArtService(BaseStudioService):
         def run_inference():
             with torch.inference_mode():
                 generators = [torch.Generator(device=self.device).manual_seed(s) for s in seeds]
-                return diffusion_pipeline(
-                    prompt=[prompt] * num_images,
-                    num_inference_steps=inference_steps,
-                    generator=generators,
-                    callback_on_step_end=callback_on_step_end if stream_callback else None
-                )
+                pipeline_options = {
+                    "prompt": [prompt] * num_images,
+                    "num_inference_steps": inference_steps,
+                    "generator": generators,
+                    "callback_on_step_end": callback_on_step_end if stream_callback else None,
+                }
+                if dimensions:
+                    pipeline_options["width"], pipeline_options["height"] = dimensions
+                return diffusion_pipeline(**pipeline_options)
 
         generation_output = await async_with_timeout(
             asyncio.to_thread(run_inference),
@@ -322,14 +587,18 @@ class ArtService(BaseStudioService):
         stream_callback: Optional[Callable] = None
     ) -> Dict[str, Any]:
         """Local GPU generation."""
-        diffusion_pipeline = self.model_manager.GetPipeline(
-            model_type, 
-            pipeline_type="txt2img",
-            quantization=QuantizationType.NONE
+        diffusion_pipeline = cast(
+            Callable[..., Any],
+            self.model_manager.GetPipeline(
+                model_type,
+                pipeline_type="txt2img",
+                quantization=QuantizationType.NONE
+            ),
         )
         
         generator = torch.Generator(device=self.device).manual_seed(seed)
-        inference_steps = gen_config.get("steps", 30)
+        inference_steps = self._resolve_inference_steps(gen_config, model_type)
+        dimensions = self._resolve_generation_dimensions(gen_config)
 
         def callback_on_step_end(pipe, i, t, callback_kwargs):
             if stream_callback:
@@ -343,85 +612,20 @@ class ArtService(BaseStudioService):
 
         def run_inference():
             with torch.inference_mode():
-                return diffusion_pipeline(
-                    prompt=prompt,
-                    num_inference_steps=inference_steps,
-                    generator=generator,
-                    callback_on_step_end=callback_on_step_end if stream_callback else None
-                )
+                pipeline_options = {
+                    "prompt": prompt,
+                    "num_inference_steps": inference_steps,
+                    "generator": generator,
+                    "callback_on_step_end": callback_on_step_end if stream_callback else None,
+                }
+                if dimensions:
+                    pipeline_options["width"], pipeline_options["height"] = dimensions
+                return diffusion_pipeline(**pipeline_options)
 
         generation_output = await async_with_timeout(
             asyncio.to_thread(run_inference),
             timeout_seconds=settings.INFERENCE_TIMEOUT,
             timeout_error=f"Image generation timeout after {settings.INFERENCE_TIMEOUT} seconds"
-        )
-
-        final_image = generation_output.images[0]
-        return {
-            "image_base64": pil_to_base64(final_image),
-            "seed": seed,
-            "backend": "local_gpu"
-        }
-
-    @trace_performance("local_gpu_inpaint")
-    async def _inpaint_local(
-        self,
-        base_image_base64: str,
-        mask_image_base64: str,
-        prompt: str,
-        seed: int,
-        gen_config: Dict[str, Any],
-        stream_callback: Optional[Callable] = None
-    ) -> Dict[str, Any]:
-        """Local GPU inpainting."""
-        base_image = base64_to_pil(base_image_base64)
-        mask_image = base64_to_pil(mask_image_base64)
-        
-        model_name = gen_config.get("model", "sdxl").upper()
-        model_type = getattr(ModelType, model_name, ModelType.SDXL)
-
-        diffusion_pipeline = self.model_manager.GetPipeline(
-            model_type,
-            pipeline_type="img2img" if not mask_image_base64 else "inpaint"
-        )
-        
-        generator = torch.Generator(device=self.device).manual_seed(seed)
-        inference_steps = gen_config.get("steps", 30)
-
-        def callback_on_step_end(pipe, i, t, callback_kwargs):
-            if stream_callback:
-                import asyncio
-                progress = int((i + 1) / inference_steps * 100)
-                asyncio.run_coroutine_threadsafe(
-                    stream_callback({"step": i, "total_steps": inference_steps, "progress": progress}),
-                    asyncio.get_event_loop()
-                )
-            return callback_kwargs
-
-        def run_inference():
-            with torch.inference_mode():
-                if mask_image_base64:
-                    return diffusion_pipeline(
-                        prompt=prompt,
-                        image=base_image,
-                        mask_image=mask_image,
-                        num_inference_steps=inference_steps,
-                        generator=generator,
-                        callback_on_step_end=callback_on_step_end if stream_callback else None
-                    )
-                else:
-                    return diffusion_pipeline(
-                        prompt=prompt,
-                        image=base_image,
-                        num_inference_steps=inference_steps,
-                        generator=generator,
-                        callback_on_step_end=callback_on_step_end if stream_callback else None
-                    )
-
-        generation_output = await async_with_timeout(
-            asyncio.to_thread(run_inference),
-            timeout_seconds=settings.INFERENCE_TIMEOUT,
-            timeout_error=f"Inpainting timeout after {settings.INFERENCE_TIMEOUT} seconds"
         )
 
         final_image = generation_output.images[0]
@@ -437,9 +641,6 @@ class ArtService(BaseStudioService):
 
     async def _generate_api(self, config: Dict[str, Any], stream_callback: Optional[Callable] = None) -> Dict[str, Any]:
         """API-based image generation using external AI services."""
-        import requests
-        import time
-        
         api_type = config.get("api_type")
         api_key = config.get("api_key")
         prompt = config.get("prompt")
@@ -447,15 +648,47 @@ class ArtService(BaseStudioService):
         gen_config = config.get("gen_config", {})
         model = config.get("model")
         
+        if not isinstance(api_key, str) or not api_key.strip():
+            return {"error": "The selected API profile does not have an API key configured"}
+        if not isinstance(prompt, str) or not prompt.strip():
+            return {"error": "A non-empty prompt is required for API image generation"}
+        if isinstance(seed, bool) or not isinstance(seed, int):
+            return {"error": "An integer seed is required for API image generation"}
+        if not isinstance(gen_config, dict):
+            return {"error": "Image generation settings must be an object"}
+        if not isinstance(model, str) or not model.strip():
+            return {"error": "A model must be selected for API image generation"}
+
         logger.info(f"API generation | Type: {api_type} | Model: {model} | Prompt: {prompt[:50]}...")
         
         try:
             if api_type == "replicate":
-                result = await self._generate_replicate(prompt, seed, gen_config, model, stream_callback)
+                result = await self._generate_replicate(
+                    prompt,
+                    seed,
+                    gen_config,
+                    model,
+                    stream_callback,
+                    api_key=api_key,
+                )
             elif api_type == "runpod":
-                result = await self._generate_runpod(prompt, seed, gen_config, model, stream_callback)
+                result = await self._generate_runpod(
+                    prompt,
+                    seed,
+                    gen_config,
+                    model,
+                    stream_callback,
+                    api_key=api_key,
+                )
             elif api_type == "openai":
-                result = await self._generate_openai(prompt, seed, gen_config, model, stream_callback)
+                result = await self._generate_openai(
+                    prompt,
+                    seed,
+                    gen_config,
+                    model,
+                    stream_callback,
+                    api_key=api_key,
+                )
             else:
                 return {"error": f"Unsupported API type: {api_type}"}
             
@@ -465,12 +698,23 @@ class ArtService(BaseStudioService):
             logger.error(f"API generation failed: {str(e)}")
             return {"error": f"API generation failed: {str(e)}"}
 
-    async def _generate_replicate(self, prompt: str, seed: int, gen_config: Dict[str, Any], model: str, stream_callback: Optional[Callable] = None) -> Dict[str, Any]:
+    async def _generate_replicate(
+        self,
+        prompt: str,
+        seed: int,
+        gen_config: Dict[str, Any],
+        model: str,
+        stream_callback: Optional[Callable] = None,
+        *,
+        api_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
         """Replicate API-based image generation."""
         import requests
-        import json
         
         try:
+            if not api_key:
+                return {"error": "Replicate API key is required"}
+            width, height = self._resolve_api_dimensions(gen_config)
             headers = {
                 "Authorization": f"Token {api_key}",
                 "Content-Type": "application/json"
@@ -482,17 +726,18 @@ class ArtService(BaseStudioService):
                     "negative_prompt": gen_config.get("negative_prompt", ""),
                     "num_inference_steps": gen_config.get("steps", 30),
                     "guidance_scale": gen_config.get("cfg", 7.5),
-                    "width": int(gen_config.get("size", "1024x1024").split("x")[0]),
-                    "height": int(gen_config.get("size", "1024x1024").split("x")[1])
+                    "width": width,
+                    "height": height
                 },
                 "version": f"{model}-latest"
             }
             
-            response = requests.post(
+            response = await asyncio.to_thread(
+                requests.post,
                 "https://api.replicate.com/v1/predictions",
                 headers=headers,
                 json=data,
-                timeout=300
+                timeout=300,
             )
             
             if response.status_code != 201:
@@ -501,18 +746,27 @@ class ArtService(BaseStudioService):
             prediction = response.json()
             prediction_url = prediction.get("urls", {}).get("get", "")
             
-            # Poll for completion
-            while True:
-                status_response = requests.get(prediction_url, headers=headers, timeout=300)
+            # Poll for completion without blocking the ASGI event loop.
+            deadline = time.monotonic() + 300
+            while time.monotonic() < deadline:
+                status_response = await asyncio.to_thread(
+                    requests.get, prediction_url, headers=headers, timeout=30
+                )
+                status_response.raise_for_status()
                 status = status_response.json()
                 
                 if status.get("status") == "succeeded":
                     # Extract image URL
                     output_url = status.get("output", [])
-                    if output_url:
-                        image_response = requests.get(output_url[0], timeout=300)
+                    if isinstance(output_url, list) and output_url:
+                        output_url = output_url[0]
+                    if isinstance(output_url, str) and output_url:
+                        image_response = await asyncio.to_thread(
+                            requests.get, output_url, timeout=300
+                        )
+                        image_response.raise_for_status()
                         return {
-                            "image_base64": image_response.content.decode('utf-8') if image_response.text.startswith('data:image/') else f"data:image/png;base64,{image_response.content.decode('base64')}",
+                            "image_base64": base64.b64encode(image_response.content).decode("ascii"),
                             "seed": seed,
                             "backend": "api"
                         }
@@ -525,18 +779,31 @@ class ArtService(BaseStudioService):
                 if progress and stream_callback:
                     await stream_callback({"progress": 50, "status": "processing", "message": progress[-1]})
                 
-                time.sleep(2)
+                await asyncio.sleep(2)
+
+            return {"error": "Replicate generation timed out while waiting for a prediction"}
                 
         except Exception as e:
             logger.error(f"Replicate API generation failed: {str(e)}")
             return {"error": f"Replicate API generation failed: {str(e)}"}
 
-    async def _generate_runpod(self, prompt: str, seed: int, gen_config: Dict[str, Any], model: str, stream_callback: Optional[Callable] = None) -> Dict[str, Any]:
+    async def _generate_runpod(
+        self,
+        prompt: str,
+        seed: int,
+        gen_config: Dict[str, Any],
+        model: str,
+        stream_callback: Optional[Callable] = None,
+        *,
+        api_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
         """RunPod API-based image generation."""
         import requests
-        import json
         
         try:
+            if not api_key:
+                return {"error": "RunPod API key is required"}
+            width, height = self._resolve_api_dimensions(gen_config)
             headers = {
                 "Authorization": f"Bearer {api_key}",
                 "Content-Type": "application/json"
@@ -548,18 +815,19 @@ class ArtService(BaseStudioService):
                     "negative_prompt": gen_config.get("negative_prompt", ""),
                     "steps": gen_config.get("steps", 30),
                     "guidance_scale": gen_config.get("cfg", 7.5),
-                    "width": int(gen_config.get("size", "1024x1024").split("x")[0]),
-                    "height": int(gen_config.get("size", "1024x1024").split("x")[1]),
+                    "width": width,
+                    "height": height,
                     "seed": seed
                 },
                 "model": model
             }
             
-            response = requests.post(
+            response = await asyncio.to_thread(
+                requests.post,
                 "https://api.runpod.ai/v2/runpod-worker-stream/predict",
                 headers=headers,
                 json=data,
-                timeout=300
+                timeout=300,
             )
             
             if response.status_code != 200:
@@ -569,9 +837,12 @@ class ArtService(BaseStudioService):
             output_url = result.get("output", {}).get("url")
             
             if output_url:
-                image_response = requests.get(output_url, timeout=300)
+                image_response = await asyncio.to_thread(
+                    requests.get, output_url, timeout=300
+                )
+                image_response.raise_for_status()
                 return {
-                    "image_base64": image_response.content.decode('utf-8') if image_response.text.startswith('data:image/') else f"data:image/png;base64,{image_response.content.decode('base64')}",
+                    "image_base64": base64.b64encode(image_response.content).decode("ascii"),
                     "seed": seed,
                     "backend": "api"
                 }
@@ -582,12 +853,23 @@ class ArtService(BaseStudioService):
             logger.error(f"RunPod API generation failed: {str(e)}")
             return {"error": f"RunPod API generation failed: {str(e)}"}
 
-    async def _generate_openai(self, prompt: str, seed: int, gen_config: Dict[str, Any], model: str, stream_callback: Optional[Callable] = None) -> Dict[str, Any]:
+    async def _generate_openai(
+        self,
+        prompt: str,
+        seed: int,
+        gen_config: Dict[str, Any],
+        model: str,
+        stream_callback: Optional[Callable] = None,
+        *,
+        api_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
         """OpenAI API-based image generation."""
         import requests
-        import json
         
         try:
+            if not api_key:
+                return {"error": "OpenAI API key is required"}
+            width, height = self._resolve_api_dimensions(gen_config)
             headers = {
                 "Authorization": f"Bearer {api_key}",
                 "Content-Type": "application/json"
@@ -596,29 +878,43 @@ class ArtService(BaseStudioService):
             data = {
                 "prompt": prompt,
                 "n": 1,
-                "size": gen_config.get("size", "1024x1024"),
+                "size": f"{width}x{height}",
                 "quality": gen_config.get("quality", "standard"),
                 "seed": seed
             }
             
-            response = requests.post(
+            response = await asyncio.to_thread(
+                requests.post,
                 "https://api.openai.com/v1/images/generations",
                 headers=headers,
                 json=data,
-                timeout=300
+                timeout=300,
             )
             
             if response.status_code != 200:
                 return {"error": f"OpenAI API error: {response.status_code} - {response.text}"}
             
             result = response.json()
-            image_data = result.get("data", [])[0]
+            image_results = result.get("data", [])
+            if not image_results:
+                return {"error": "OpenAI generation failed: No image returned"}
+            image_data = image_results[0]
+            image_base64 = image_data.get("b64_json")
+            if image_base64:
+                return {
+                    "image_base64": image_base64,
+                    "seed": seed,
+                    "backend": "api"
+                }
             image_url = image_data.get("url")
             
             if image_url:
-                image_response = requests.get(image_url, timeout=300)
+                image_response = await asyncio.to_thread(
+                    requests.get, image_url, timeout=300
+                )
+                image_response.raise_for_status()
                 return {
-                    "image_base64": image_response.content.decode('utf-8') if image_response.text.startswith('data:image/') else f"data:image/png;base64,{image_response.content.decode('base64')}",
+                    "image_base64": base64.b64encode(image_response.content).decode("ascii"),
                     "seed": seed,
                     "backend": "api"
                 }
@@ -628,12 +924,6 @@ class ArtService(BaseStudioService):
         except Exception as e:
             logger.error(f"OpenAI API generation failed: {str(e)}")
             return {"error": f"OpenAI API generation failed: {str(e)}"}
-
-    async def _inpaint_api(self, config: Dict[str, Any], stream_callback: Optional[Callable] = None) -> Dict[str, Any]:
-        """API-based image inpainting using external AI services."""
-        # Similar implementation to _generate_api but for inpainting
-        # This would use the appropriate API's inpainting endpoint
-        return {"error": "API inpainting not yet implemented"}
 
     async def submit_feedback(self, seed: int, feedback_type: str, score: int) -> Dict[str, Any]:
         """Record human feedback for quality tracking."""

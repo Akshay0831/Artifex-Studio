@@ -2,7 +2,7 @@
 Scaling Architecture API Routes
 Provides endpoints for horizontal scaling, caching, queue processing, and resource allocation.
 """
-from fastapi import APIRouter, HTTPException, BackgroundTasks, Depends
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from typing import Dict, Any, List, Optional
 import asyncio
@@ -82,7 +82,6 @@ class ClusterStatusResponse(BaseModel):
 scaling_config = ScalingConfig()
 _scaling_components_started = False
 
-@router.on_event("startup")
 async def startup_event():
     """Initialize scaling components on startup"""
     global _scaling_components_started
@@ -140,7 +139,6 @@ async def startup_event():
         logger.error(f"Failed to initialize scaling components: {e}")
         raise
 
-@router.on_event("shutdown")
 async def shutdown_event():
     """Clean up scaling components on shutdown"""
     global _scaling_components_started

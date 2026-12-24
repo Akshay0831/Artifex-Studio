@@ -1,21 +1,16 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   Play, 
   Pause, 
   Square, 
   Scissors, 
   Copy, 
-  RotateCcw, 
-  Clock,
   Volume2,
-  Settings2,
   Layers,
   ChevronDown,
   ChevronUp
 } from 'lucide-react';
-import { useStudioStore } from '../../core/useStudioStore';
-import { useAudioComposition } from '../../hooks/useAudioComposition';
-import { useAudioPlayback } from '../../hooks/useAudioPlayback';
+import { StudioNativeSelect } from '../../core/ui/Controls';
 
 interface AudioClip {
   id: string;
@@ -41,10 +36,6 @@ interface AudioTrack {
 }
 
 const AudioTimelineEditor: React.FC = () => {
-  const { yAudio } = useStudioStore();
-  const { isComposing, composingLayerIndex, compose } = useAudioComposition();
-  const { togglePlay, stop, isPlaying } = useAudioPlayback();
-  
   const [tracks, setTracks] = useState<AudioTrack[]>([
     {
       id: 'track1',
@@ -90,8 +81,6 @@ const AudioTimelineEditor: React.FC = () => {
   const [bpm, setBpm] = useState(120);
   const [timeSignature, setTimeSignature] = useState({ numerator: 4, denominator: 4 });
   const [isPlayingTimeline, setIsPlayingTimeline] = useState(false);
-
-  const timelineRef = useRef<HTMLDivElement>(null);
 
   // Timeline playback
   useEffect(() => {
@@ -223,7 +212,7 @@ const AudioTimelineEditor: React.FC = () => {
     const totalDuration = 32;
     const width = totalDuration * pixelsPerSecond;
     
-    return tracks.map((track, trackIndex) => (
+    return tracks.map(track => (
       <div key={track.id} className="flex border-b border-studio-border">
         {/* Track Header */}
         <div className="w-48 bg-studio-panel-darker border-r border-studio-border p-2">
@@ -359,19 +348,20 @@ const AudioTimelineEditor: React.FC = () => {
           
           <div className="flex items-center gap-2">
             <label className="text-sm text-studio-text">Time:</label>
-            <select
+            <StudioNativeSelect
               value={`${timeSignature.numerator}/${timeSignature.denominator}`}
               onChange={(e) => {
                 const [num, den] = e.target.value.split('/').map(Number);
                 setTimeSignature({ numerator: num, denominator: den });
               }}
-              className="px-2 py-1 bg-studio-panel border border-studio-border rounded text-sm text-studio-text"
+              className="w-20 rounded px-2 py-1 text-xs"
+              title="Set the time signature"
             >
               <option>4/4</option>
               <option>3/4</option>
               <option>6/8</option>
               <option>7/8</option>
-            </select>
+            </StudioNativeSelect>
           </div>
         </div>
       </div>

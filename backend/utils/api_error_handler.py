@@ -1,9 +1,11 @@
-from fastapi import HTTPException, Request
+from fastapi import Request
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException
 import logging
-import traceback
 from datetime import datetime
 from typing import Dict, Any, Optional
+from uuid import uuid4
+from utils.monitoring import get_request_id
 
 logger = logging.getLogger("studio.backend.utils.api_error_handler")
 
@@ -58,11 +60,22 @@ class APIError(Exception):
             
         return error_dict
 
-def create_error_response(error: APIError) -> JSONResponse:
+def create_error_response(error: APIError, request: Optional[Request] = None) -> JSONResponse:
     """Create standardized JSON response for API errors"""
+    request_id = get_request_id(request) if request else uuid4().hex
+    payload = error.to_dict()
+    error_payload = payload["error"]
+    if error.status_code >= 500:
+        error_payload["type"] = APIErrorTypes.INTERNAL_ERROR
+        error_payload["message"] = "The server could not complete this request."
+        error_payload.pop("detail", None)
+        error_payload.pop("details", None)
+    error_payload["request_id"] = request_id
+
     return JSONResponse(
         status_code=error.status_code,
-        content=error.to_dict()
+        content=payload,
+        headers={"X-Request-ID": request_id},
     )
 
 def handle_validation_errors(request: Request, exc: Exception) -> JSONResponse:
@@ -74,41 +87,59 @@ def handle_validation_errors(request: Request, exc: Exception) -> JSONResponse:
         message="Request validation failed",
         detail=str(exc),
         status_code=422
-    ))
+    ), request)
 
 def handle_http_exceptions(request: Request, exc: HTTPException) -> JSONResponse:
     """Handle HTTP exceptions with standardized format"""
-    logger.warning(f"HTTP error in {request.url}: {exc.status_code} - {exc.detail}")
-    
-    # Map HTTP status codes to error types
-    error_mapping = {
-        400: APIErrorTypes.INVALID_REQUEST,
-        401: APIErrorTypes.AUTHENTICATION_ERROR,
-        403: APIErrorTypes.AUTHORIZATION_ERROR,
-        404: APIErrorTypes.NOT_FOUND,
-        429: APIErrorTypes.RATE_LIMIT_EXCEEDED,
-        500: APIErrorTypes.INTERNAL_ERROR
-    }
-    
-    error_type = error_mapping.get(exc.status_code, APIErrorTypes.INTERNAL_ERROR)
-    
-    return create_error_response(APIError(
-        error_type=error_type,
-        message=exc.detail,
-        status_code=exc.status_code
-    ))
+    request_id = get_request_id(request)
+    if exc.status_code >= 500:
+        logger.error(
+            "HTTP server failure [%s] %s %s status=%s",
+            request_id,
+            request.method,
+            request.url.path,
+            exc.status_code,
+        )
+        return create_error_response(
+            APIError(
+                error_type=APIErrorTypes.INTERNAL_ERROR,
+                message="The server could not complete this request.",
+                status_code=exc.status_code,
+            ),
+            request,
+        )
+
+    logger.warning(
+        "HTTP request failure [%s] %s %s status=%s",
+        request_id,
+        request.method,
+        request.url.path,
+        exc.status_code,
+    )
+    headers = dict(exc.headers or {})
+    headers["X-Request-ID"] = request_id
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"detail": exc.detail},
+        headers=headers,
+    )
 
 def handle_general_exceptions(request: Request, exc: Exception) -> JSONResponse:
     """Handle general exceptions with proper logging"""
-    logger.error(f"Unexpected error in {request.url}: {exc}")
-    logger.error(traceback.format_exc())
+    request_id = get_request_id(request)
+    logger.error(
+        "Unhandled request failure [%s] %s %s",
+        request_id,
+        request.method,
+        request.url.path,
+        exc_info=(type(exc), exc, exc.__traceback__),
+    )
     
     return create_error_response(APIError(
         error_type=APIErrorTypes.INTERNAL_ERROR,
-        message="An unexpected error occurred",
-        detail="Internal server error",
+        message="The server could not complete this request.",
         status_code=500
-    ))
+    ), request)
 
 def handle_api_key_validation_error(api_type: str, error_detail: str) -> APIError:
     """Handle API key validation errors"""

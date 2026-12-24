@@ -1,12 +1,31 @@
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.responses import Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
+from starlette.concurrency import run_in_threadpool
 from typing import Any, Dict, List, Literal, Optional
 from uuid import uuid4
+from models.request_schemas import PaletteSourceReference
+from models.response_schemas import ReferencePaletteResponse
+from models.asset_pipeline_schemas import (
+    AssetPipelineProjectStateV1,
+    CandidateDecisionRequestV1,
+    CandidateRecordV1,
+    CandidateValidationRequestV1,
+)
+from services.palette_service import PaletteProcessingError, palette_service
+from services.asset_review_service import AssetReviewError
+from services.asset_pack_service import AssetPackError
 from services.project_asset_service import (
     ProjectNotFoundError,
     ProjectBundleInvalidError,
+    ProjectEditorStateInvalidError,
+    ProjectEditorStateTooLargeError,
+    ProjectAssetPipelineStateInvalidError,
+    ProjectAssetPipelineStateTooLargeError,
+    ProjectAssetPipelineStateConflictError,
+    ProjectCandidateAssetsInvalidError,
+    ProjectCandidateAssetsTooLargeError,
     ReferenceTooLargeError,
     ReferenceNotFoundError,
     ReferenceProcessingUnavailableError,
@@ -15,6 +34,7 @@ from services.project_asset_service import (
 )
 
 router = APIRouter(prefix="/projects", tags=["projects"])
+MAX_CANDIDATE_REQUEST_BYTES = 32 * 1024 * 1024 + 64 * 1024
 
 # Request/Response Models
 class ProjectRequest(BaseModel):
@@ -85,6 +105,206 @@ async def list_projects():
     projects = project_asset_service.list_projects()
     return {"projects": projects, "total": len(projects)}
 
+
+@router.get("/{project_id}/editor-state")
+async def get_project_editor_state(project_id: str):
+    try:
+        editor_state = project_asset_service.get_editor_state(project_id)
+    except ProjectNotFoundError as error:
+        raise HTTPException(status_code=404, detail="Project not found") from error
+    except ProjectEditorStateInvalidError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except ProjectEditorStateTooLargeError as error:
+        raise HTTPException(status_code=413, detail=str(error)) from error
+    if editor_state is None:
+        return Response(status_code=204)
+    return Response(content=editor_state, media_type="application/octet-stream")
+
+
+@router.get(
+    "/{project_id}/asset-pipeline-state",
+    response_model=AssetPipelineProjectStateV1,
+)
+async def get_project_asset_pipeline_state(project_id: str):
+    try:
+        state = project_asset_service.get_asset_pipeline_state(project_id)
+    except ProjectNotFoundError as error:
+        raise HTTPException(status_code=404, detail="Project not found") from error
+    except ProjectAssetPipelineStateInvalidError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    if state is None:
+        return Response(status_code=204)
+    return state
+
+
+@router.put(
+    "/{project_id}/asset-pipeline-state",
+    response_model=AssetPipelineProjectStateV1,
+)
+async def save_project_asset_pipeline_state(
+    project_id: str,
+    state: AssetPipelineProjectStateV1,
+):
+    try:
+        saved = project_asset_service.save_asset_pipeline_state(
+            project_id, state.model_dump(mode="json")
+        )
+    except ProjectNotFoundError as error:
+        raise HTTPException(status_code=404, detail="Project not found") from error
+    except ProjectAssetPipelineStateInvalidError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except ProjectAssetPipelineStateTooLargeError as error:
+        raise HTTPException(status_code=413, detail=str(error)) from error
+    return saved
+
+
+@router.post(
+    "/{project_id}/asset-pipeline/candidates/validate",
+    response_model=CandidateRecordV1,
+)
+async def validate_project_asset_candidate(
+    project_id: str,
+    request: Request,
+):
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > MAX_CANDIDATE_REQUEST_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail="Candidate validation request exceeds the configured byte limit",
+            )
+        body.extend(chunk)
+    try:
+        candidate_request = CandidateValidationRequestV1.model_validate_json(body)
+    except ValidationError as error:
+        raise HTTPException(
+            status_code=422,
+            detail="Candidate validation request is invalid",
+        ) from error
+    try:
+        return project_asset_service.validate_asset_candidate(
+            project_id,
+            candidate_request,
+        )
+    except ProjectNotFoundError as error:
+        raise HTTPException(status_code=404, detail="Project not found") from error
+    except AssetReviewError as error:
+        raise HTTPException(
+            status_code=error.status_code,
+            detail={"code": error.code, "message": error.message},
+        ) from error
+    except ProjectAssetPipelineStateConflictError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    except ProjectAssetPipelineStateInvalidError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except ProjectAssetPipelineStateTooLargeError as error:
+        raise HTTPException(status_code=413, detail=str(error)) from error
+    except ProjectCandidateAssetsInvalidError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except ProjectCandidateAssetsTooLargeError as error:
+        raise HTTPException(status_code=413, detail=str(error)) from error
+
+
+@router.post(
+    "/{project_id}/asset-pipeline/candidates/{candidate_id}/decision",
+    response_model=CandidateRecordV1,
+)
+async def decide_project_asset_candidate(
+    project_id: str,
+    candidate_id: str,
+    decision: CandidateDecisionRequestV1,
+):
+    try:
+        return project_asset_service.decide_asset_candidate(
+            project_id,
+            candidate_id,
+            decision,
+        )
+    except ProjectNotFoundError as error:
+        raise HTTPException(status_code=404, detail="Project not found") from error
+    except AssetReviewError as error:
+        raise HTTPException(
+            status_code=error.status_code,
+            detail={"code": error.code, "message": error.message},
+        ) from error
+    except ProjectAssetPipelineStateConflictError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    except ProjectAssetPipelineStateInvalidError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except ProjectAssetPipelineStateTooLargeError as error:
+        raise HTTPException(status_code=413, detail=str(error)) from error
+
+
+@router.get("/{project_id}/asset-pipeline/pack")
+async def export_project_asset_pack(project_id: str):
+    try:
+        bundle = project_asset_service.export_asset_pack(project_id)
+    except ProjectNotFoundError as error:
+        raise HTTPException(status_code=404, detail="Project not found") from error
+    except AssetPackError as error:
+        raise HTTPException(
+            status_code=error.status_code,
+            detail=error.message,
+        ) from error
+    except ProjectAssetPipelineStateInvalidError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except ProjectCandidateAssetsInvalidError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except ProjectCandidateAssetsTooLargeError as error:
+        raise HTTPException(status_code=413, detail=str(error)) from error
+    return Response(
+        content=bundle,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="artifex-asset-pack-{project_id}.zip"'
+            )
+        },
+    )
+
+
+@router.post("/asset-packs/import", status_code=201, response_model=ProjectResponse)
+async def import_project_asset_pack(file: UploadFile = File(...)):
+    bundle = await file.read(project_asset_service.max_bundle_bytes + 1)
+    if len(bundle) > project_asset_service.max_bundle_bytes:
+        raise HTTPException(status_code=413, detail="Asset pack exceeds the size limit")
+    try:
+        project = project_asset_service.import_asset_pack(bundle)
+    except AssetPackError as error:
+        raise HTTPException(
+            status_code=error.status_code,
+            detail=error.message,
+        ) from error
+    except ProjectAssetPipelineStateTooLargeError as error:
+        raise HTTPException(status_code=413, detail=str(error)) from error
+    except ProjectCandidateAssetsInvalidError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    except ProjectCandidateAssetsTooLargeError as error:
+        raise HTTPException(status_code=413, detail=str(error)) from error
+    return ProjectResponse(**project)
+
+
+@router.put("/{project_id}/editor-state")
+async def save_project_editor_state(project_id: str, request: Request):
+    editor_state = bytearray()
+    async for chunk in request.stream():
+        if len(editor_state) + len(chunk) > project_asset_service.max_editor_state_bytes:
+            raise HTTPException(
+                status_code=413,
+                detail="Editor state exceeds the configured byte limit",
+            )
+        editor_state.extend(chunk)
+    try:
+        project_asset_service.save_editor_state(project_id, bytes(editor_state))
+    except ProjectNotFoundError as error:
+        raise HTTPException(status_code=404, detail="Project not found") from error
+    except ProjectEditorStateInvalidError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except ProjectEditorStateTooLargeError as error:
+        raise HTTPException(status_code=413, detail=str(error)) from error
+    return {"status": "saved", "size_bytes": len(editor_state)}
+
+
 @router.get("/{project_id}/bundle")
 async def export_project_bundle(project_id: str):
     try:
@@ -92,6 +312,12 @@ async def export_project_bundle(project_id: str):
     except ProjectNotFoundError as error:
         raise HTTPException(status_code=404, detail="Project not found") from error
     except ProjectBundleInvalidError as error:
+        raise HTTPException(status_code=413, detail=str(error)) from error
+    except ProjectAssetPipelineStateInvalidError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except ProjectCandidateAssetsInvalidError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except ProjectCandidateAssetsTooLargeError as error:
         raise HTTPException(status_code=413, detail=str(error)) from error
     return Response(
         content=bundle,
@@ -109,6 +335,14 @@ async def import_project_bundle(file: UploadFile = File(...)):
         project = project_asset_service.import_project_bundle(bundle)
     except ProjectBundleInvalidError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
+    except ProjectAssetPipelineStateInvalidError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    except ProjectAssetPipelineStateTooLargeError as error:
+        raise HTTPException(status_code=413, detail=str(error)) from error
+    except ProjectCandidateAssetsInvalidError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    except ProjectCandidateAssetsTooLargeError as error:
+        raise HTTPException(status_code=413, detail=str(error)) from error
     except ReferenceProcessingUnavailableError as error:
         raise HTTPException(status_code=503, detail=str(error)) from error
     return ProjectResponse(**project)
@@ -177,6 +411,52 @@ async def get_reference_content(project_id: str, reference_id: str):
         filename=reference["original_filename"],
         content_disposition_type="inline",
     )
+
+
+@router.get(
+    "/{project_id}/references/{reference_id}/palette",
+    response_model=ReferencePaletteResponse,
+)
+async def extract_reference_palette(
+    project_id: str,
+    reference_id: str,
+    max_colors: int = Query(16, ge=1, le=256),
+):
+    try:
+        reference = project_asset_service.get_reference(project_id, reference_id)
+        if reference["media_type"] != "image":
+            raise HTTPException(
+                status_code=415,
+                detail="Only image references support palette extraction",
+            )
+        content_path = project_asset_service.reference_content_path(
+            project_id, reference_id
+        )
+        colors = await run_in_threadpool(
+            lambda: palette_service.extract_palette(
+                content_path.read_bytes(), max_colors
+            )
+        )
+        return ReferencePaletteResponse(
+            source_reference=PaletteSourceReference.model_validate(
+                {
+                    "project_id": reference["project_id"],
+                    "reference_id": reference["id"],
+                    "sha256": reference["sha256"],
+                    "original_filename": reference["original_filename"],
+                }
+            ),
+            max_colors=max_colors,
+            colors=colors,
+        )
+    except ProjectNotFoundError as error:
+        raise HTTPException(status_code=404, detail="Project not found") from error
+    except ReferenceNotFoundError as error:
+        raise HTTPException(status_code=404, detail="Reference not found") from error
+    except FileNotFoundError as error:
+        raise HTTPException(status_code=404, detail="Reference content not found") from error
+    except PaletteProcessingError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
 
 
 @router.delete("/{project_id}/references/{reference_id}")

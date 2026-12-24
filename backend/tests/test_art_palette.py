@@ -1,4 +1,3 @@
-import pytest
 import asyncio
 import base64
 import io
@@ -10,9 +9,32 @@ from fastapi.testclient import TestClient
 from app import app
 from routes.art import art_service
 from config.api_key_manager import api_key_manager
+from ai_models.model_types import ModelType
+from services.generation_provider import (
+    GenerationProviderResult,
+    generation_provider_registry,
+)
 
 
 client = TestClient(app)
+
+
+def test_inpaint_route_returns_not_implemented():
+    response = client.post(
+        "/api/art/inpaint",
+        json={
+            "base_image": "base",
+            "mask_image": "mask",
+            "prompt": "replace the masked area",
+        },
+    )
+
+    assert response.status_code == 501
+    error = response.json()["error"]
+    assert error["type"] == "internal_error"
+    assert error["message"] == "The server could not complete this request."
+    assert error["request_id"] == response.headers["X-Request-ID"]
+    assert "Image inpainting is not implemented" not in response.text
 
 
 def test_art_route_validates_and_forwards_palette_options(monkeypatch):
@@ -110,3 +132,104 @@ def test_art_service_applies_palette_to_generated_result(monkeypatch):
     )
 
     assert result["palette"]["opaque_color_count"] <= 2
+
+
+def test_single_diffusers_generation_applies_model_specific_steps(monkeypatch):
+    received_steps = []
+    received_dimensions = []
+
+    class FakePipeline:
+        def __call__(self, **kwargs):
+            received_steps.append(kwargs["num_inference_steps"])
+            received_dimensions.append((kwargs.get("width"), kwargs.get("height")))
+            return SimpleNamespace(images=[Image.new("RGB", (1, 1))])
+
+    monkeypatch.setattr(
+        art_service.model_manager,
+        "GetPipeline",
+        lambda *_args, **_kwargs: FakePipeline(),
+    )
+    monkeypatch.setattr(art_service, "device", "cpu")
+
+    for model_type, options in (
+        (ModelType.SDXL, {"fast_mode": True}),
+        (ModelType.FLUX, {"ultra_detail": True}),
+        (ModelType.SDXL, {"ultra_detail": True}),
+        (ModelType.SDXL, {"width": 512, "height": 256}),
+    ):
+        result = asyncio.run(
+            art_service._generate_local(
+                "model option test",
+                7,
+                {"steps": 30, **options},
+                model_type,
+            )
+        )
+        assert result["image_base64"]
+
+    assert received_steps == [15, 45, 30, 30]
+    assert received_dimensions == [(None, None), (None, None), (None, None), (512, 256)]
+
+
+def test_diffusers_generation_dimensions_require_supported_sizes():
+    assert art_service._resolve_generation_dimensions({"width": 512, "height": 256}) == (
+        512,
+        256,
+    )
+    assert art_service._resolve_generation_dimensions({}) is None
+
+    for dimensions in (
+        {"width": 512},
+        {"width": 513, "height": 256},
+        {"width": 32, "height": 256},
+        {"width": 4096, "height": 256},
+    ):
+        try:
+            art_service._resolve_generation_dimensions(dimensions)
+        except ValueError as error:
+            assert "divisible by 8" in str(error)
+        else:
+            raise AssertionError(f"Expected invalid dimensions to fail: {dimensions}")
+
+
+def test_art_service_routes_explicit_comfy_provider(monkeypatch):
+    received = {}
+
+    async def fake_generate(provider_id, request):
+        received["provider_id"] = provider_id
+        received["request"] = request
+        return GenerationProviderResult(
+            status="completed",
+            provider_id="comfy",
+            backend="comfy",
+            image_base64="encoded",
+            seed=request.seed,
+            job_id="job-1",
+        )
+
+    monkeypatch.setattr(
+        generation_provider_registry,
+        "generate",
+        fake_generate,
+    )
+
+    result = asyncio.run(
+        art_service.generate(
+            prompt="provider routing",
+            seed=11,
+            gen_config={
+                "provider_id": "comfy",
+                "workflow_graph": {
+                    "1": {"inputs": {}, "class_type": "CLIPTextEncode"},
+                    "9": {"inputs": {}, "class_type": "SaveImage"},
+                },
+                "input_mapping": {"prompt": "1.text"},
+                "output_node_id": "9",
+            },
+        )
+    )
+
+    assert received["provider_id"] == "comfy"
+    assert received["request"].prompt == "provider routing"
+    assert result["provider"] == "comfy"
+    assert result["job_id"] == "job-1"

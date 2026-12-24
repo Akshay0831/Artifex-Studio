@@ -8,8 +8,6 @@
   },
   "navigation": {
     "home": "ホーム",
-    "imageEditor": "画像エディター",
-    "audioMixer": "オーディオミキサー",
     "chat": "チャット",
     "settings": "設定",
     "help": "ヘルプ",
@@ -26,9 +24,8 @@
       "cancel": "キャンセル"
     }
   },
-  
   "production": {
-    "dashboard": "プロダクションダッシュボード",
+    "title": "プロダクションダッシュボード",
     "lastUpdated": "最終更新",
     "refresh": "更新",
     "systemHealth": "システムヘルス",

@@ -42,6 +42,12 @@ class Settings(BaseModel):
         default=int(os.getenv("PROJECT_BUNDLE_MAX_BYTES", str(512 * 1024 * 1024))),
         gt=0,
     )
+    ASSET_PIPELINE_STATE_MAX_BYTES: int = Field(
+        default=int(
+            os.getenv("ASSET_PIPELINE_STATE_MAX_BYTES", str(16 * 1024 * 1024))
+        ),
+        gt=0,
+    )
     
     # Remote APIs (Optional)
     REPLICATE_API_KEY: Optional[str] = Field(default=os.getenv("REPLICATE_API_KEY"))

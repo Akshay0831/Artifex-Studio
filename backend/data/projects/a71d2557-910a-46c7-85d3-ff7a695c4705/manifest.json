@@ -1,0 +1,14 @@
+{
+  "id": "a71d2557-910a-46c7-85d3-ff7a695c4705",
+  "name": "a71d2557-910a-46c7-85d3-ff7a695c4705",
+  "description": "",
+  "tags": [],
+  "config": {
+    "model": "stable-diffusion",
+    "quality": "high",
+    "style": "fantasy"
+  },
+  "created_at": 1797509164.2260475,
+  "updated_at": 1797509164.2260475,
+  "references": []
+}

@@ -1,0 +1,110 @@
+.dock-panel-header {
+  gap: var(--spacing-xs);
+  padding-inline: var(--spacing-sm);
+}
+
+.dock-panel-header-rail {
+  justify-content: flex-start;
+  gap: 0;
+  padding-inline: 0 !important;
+  width: 40px;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.dock-panel-rail-content {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  align-self: stretch;
+  width: 40px;
+  min-width: 40px;
+  max-width: 40px;
+  flex: 1 1 40px;
+  height: 100%;
+  min-height: 0;
+  --dock-panel-rail-icon-title-gap: calc(0.625rem * var(--studio-spacing-scale, 1));
+  gap: var(--dock-panel-rail-icon-title-gap);
+  padding-block-start: calc(0.5rem * var(--studio-spacing-scale, 1));
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.dock-panel-rail-icon {
+  width: calc(14px * var(--density-scale, 1));
+  height: calc(14px * var(--density-scale, 1));
+  flex: 0 0 calc(14px * var(--density-scale, 1));
+}
+
+.dock-panel-title-rail {
+  position: absolute;
+  left: 50%;
+  top: calc(4.5rem * var(--density-scale, 1));
+  width: calc(96px * var(--density-scale, 1));
+  height: calc(12px * var(--density-scale, 1));
+  writing-mode: horizontal-tb;
+  text-orientation: mixed;
+  transform: translate(-50%, -50%) rotate(90deg);
+  transform-origin: center;
+  overflow: visible;
+  white-space: nowrap;
+  font-size: calc(10px * var(--density-scale, 1));
+  line-height: 1;
+  font-weight: 600;
+  color: rgb(var(--studio-text));
+  pointer-events: none;
+  text-align: center;
+}
+
+.dock-workspace.dock-workspace {
+  gap: 0 !important;
+}
+
+.dock-split-divider {
+  opacity: 0.85;
+}
+
+.dock-panel {
+  position: relative;
+}
+
+.dock-panel[data-drop-placement]::after {
+  position: absolute;
+  z-index: 20;
+  content: '';
+  background: rgb(var(--studio-accent) / 0.18);
+  pointer-events: none;
+}
+
+.dock-panel[data-drop-placement^='horizontal']::after {
+  top: 0;
+  bottom: 0;
+  width: 50%;
+}
+
+.dock-panel[data-drop-placement='horizontal-before']::after {
+  left: 0;
+  border-right: 2px solid rgb(var(--studio-accent));
+}
+
+.dock-panel[data-drop-placement='horizontal-after']::after {
+  right: 0;
+  border-left: 2px solid rgb(var(--studio-accent));
+}
+
+.dock-panel[data-drop-placement^='vertical']::after {
+  left: 0;
+  right: 0;
+  height: 50%;
+}
+
+.dock-panel[data-drop-placement='vertical-before']::after {
+  top: 0;
+  border-bottom: 2px solid rgb(var(--studio-accent));
+}
+
+.dock-panel[data-drop-placement='vertical-after']::after {
+  bottom: 0;
+  border-top: 2px solid rgb(var(--studio-accent));
+}

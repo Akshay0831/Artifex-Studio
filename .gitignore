@@ -81,7 +81,7 @@ __pypackages__/
 .env.development.local
 .env.test.local
 .env.production.local
-.venv
+.venv*
 env/
 venv/
 ENV/
@@ -141,5 +141,10 @@ yarn-error.log*
 .pnpm-debug.log*
 
 # Unified Editing Studio Specific
-backend/models/
+backend/models/*
+!backend/models/asset_pipeline_schemas.py
+!backend/models/plugin_manifest_schemas.py
 studio_output/
+
+# Local editor projects are user data, not source fixtures.
+backend/data/projects/

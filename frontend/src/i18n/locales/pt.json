@@ -8,8 +8,6 @@
   },
   "navigation": {
     "home": "Início",
-    "imageEditor": "Editor de Imagens",
-    "audioMixer": "Misturador de Áudio",
     "chat": "Chat",
     "settings": "Configurações",
     "help": "Ajuda",
@@ -26,9 +24,8 @@
       "cancel": "Cancelar"
     }
   },
-  
   "production": {
-    "dashboard": "Painel de Produção",
+    "title": "Painel de Produção",
     "lastUpdated": "Última Atualização",
     "refresh": "Atualizar",
     "systemHealth": "Saúde do Sistema",

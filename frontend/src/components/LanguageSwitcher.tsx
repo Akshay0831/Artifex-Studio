@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useTranslation, useLanguageSwitcher, useRTL } from '../i18n/hooks/useTranslation';
-import { ChevronDown, ChevronRight, Globe } from 'lucide-react';
+import { Check, ChevronDown, Languages } from 'lucide-react';
 import { Button } from './ui/Button';
 
 interface LanguageSwitcherProps {
@@ -20,66 +20,60 @@ const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({
   const { isRTL } = useRTL();
   const [isOpen, setIsOpen] = useState(false);
 
-  const currentLangInfo = supportedLanguages.find((lang: any) => lang.code === currentLanguage) || supportedLanguages[0];
+  const activeLanguageCode = currentLanguage.trim().toLowerCase().replace(/_/g, '-').split('-')[0];
+  const currentLangInfo = supportedLanguages.find(lang => lang.code === activeLanguageCode) || supportedLanguages[0];
 
   const handleLanguageChange = (languageCode: string) => {
     toggleLanguage(languageCode);
     setIsOpen(false);
   };
 
-  const getLanguageFlag = (languageCode: string): string => {
-    const flagMap: Record<string, string> = {
-      en: '🇺🇸',
-      es: '🇪🇸',
-      fr: '🇫🇷',
-      de: '🇩🇪',
-      pt: '🇵🇹',
-      zh: '🇨🇳',
-      ja: '🇯🇵',
-      ko: '🇰🇷',
-      ru: '🇷🇺',
-      ar: '🇸🇦',
-      he: '🇮🇱',
-      hi: '🇮🇳'
-    };
-    return flagMap[languageCode] || '🌐';
-  };
+  const getLanguageIndicator = (languageCode: string): React.ReactNode => (
+    <span
+      className="inline-flex h-6 w-8 shrink-0 items-center justify-center rounded border border-studio-border bg-studio-panel-darker font-mono text-[10px] font-bold leading-none text-studio-text"
+      aria-hidden="true"
+    >
+      {languageCode.toUpperCase()}
+    </span>
+  );
 
   if (compact) {
     return (
       <div className={`relative ${className}`}>
         <Button
           variant="ghost"
-          size="sm"
+          size="icon"
           onClick={() => setIsOpen(!isOpen)}
-          className="flex items-center gap-2"
+          aria-label={`Choose language; current language ${currentLangInfo.name}`}
+          title={`${currentLangInfo.name} (${currentLangInfo.nativeName})`}
+          className="text-studio-accent hover:bg-studio-accent/15 hover:text-studio-accent"
+          style={{ width: 28, height: 28, padding: 0, gap: 0 }}
         >
-          <span className="text-lg">{getLanguageFlag(currentLanguage)}</span>
-          <span className="text-sm font-medium">
-            {currentLangInfo.code.toUpperCase()}
-          </span>
-          <ChevronDown className={`h-4 w-4 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
+          <Languages size={14} aria-hidden="true" />
         </Button>
         
         {isOpen && (
-          <div className={`absolute z-50 mt-2 w-48 bg-white border border-gray-200 rounded-lg shadow-lg ${
+          <div className={`absolute z-50 mt-2 max-h-[calc(100vh-16rem)] w-52 overflow-y-auto overscroll-contain rounded-lg border border-studio-border bg-studio-panel text-studio-text shadow-lg ${
             isRTL ? 'right-0' : 'left-0'
           }`}>
             {supportedLanguages.map((lang) => (
               <button
                 key={lang.code}
                 onClick={() => handleLanguageChange(lang.code)}
-                className={`w-full px-4 py-2 text-left hover:bg-gray-100 flex items-center gap-3 ${
-                  currentLanguage === lang.code ? 'bg-gray-100 font-medium' : ''
+                aria-pressed={activeLanguageCode === lang.code}
+                className={`flex w-full items-center gap-3 px-3 py-2 text-start transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-studio-accent ${
+                  activeLanguageCode === lang.code
+                    ? 'bg-studio-accent/15 font-semibold text-studio-accent ring-1 ring-inset ring-studio-accent/40'
+                    : 'text-studio-text hover:bg-studio-hover'
                 }`}
               >
-                <span className="text-lg">{getLanguageFlag(lang.code)}</span>
-                <div className="flex-1">
+                {getLanguageIndicator(lang.code)}
+                <div className="min-w-0 flex-1">
                   <div className="font-medium">{lang.name}</div>
-                  <div className="text-sm text-gray-500">{lang.nativeName}</div>
+                  <div className="text-sm text-studio-text-dim">{lang.nativeName}</div>
                 </div>
-                {currentLanguage === lang.code && (
-                  <ChevronRight className="h-4 w-4" />
+                {activeLanguageCode === lang.code && (
+                  <Check size={14} className="shrink-0 text-studio-accent" aria-hidden="true" />
                 )}
               </button>
             ))}
@@ -96,7 +90,7 @@ const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({
         onClick={() => setIsOpen(!isOpen)}
         className="flex items-center gap-2"
       >
-        <Globe className="h-4 w-4" />
+        <Languages className="h-4 w-4" />
         {showLabel && <span>Language</span>}
         <span className="text-sm font-medium">
           {currentLangInfo.nativeName}
@@ -105,33 +99,36 @@ const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({
       </Button>
       
       {isOpen && (
-        <div className={`absolute z-50 mt-2 w-64 bg-white border border-gray-200 rounded-lg shadow-lg ${
+        <div className={`absolute z-50 mt-2 w-64 overflow-hidden rounded-lg border border-studio-border bg-studio-panel text-studio-text shadow-lg ${
           isRTL ? 'right-0' : 'left-0'
         }`}>
-          <div className="p-3 border-b border-gray-200">
-            <h3 className="font-medium text-sm text-gray-700">Choose Language</h3>
-            <p className="text-xs text-gray-500">Select your preferred language</p>
+          <div className="border-b border-studio-border bg-studio-header p-3">
+            <h3 className="text-sm font-medium text-studio-text">Choose Language</h3>
+            <p className="text-xs text-studio-text-dim">Select your preferred language</p>
           </div>
           
           <div className="max-h-60 overflow-y-auto">
-            {supportedLanguages.map((lang: any) => (
+            {supportedLanguages.map((lang) => (
               <button
                 key={lang.code}
                 onClick={() => handleLanguageChange(lang.code)}
-                className={`w-full px-4 py-3 text-left hover:bg-gray-100 flex items-center gap-3 ${
-                  currentLanguage === lang.code ? 'bg-gray-100 font-medium' : ''
+                aria-pressed={activeLanguageCode === lang.code}
+                className={`flex w-full items-center gap-3 px-4 py-3 text-start transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-studio-accent ${
+                  activeLanguageCode === lang.code
+                    ? 'bg-studio-accent/15 font-semibold text-studio-accent ring-1 ring-inset ring-studio-accent/40'
+                    : 'text-studio-text hover:bg-studio-hover'
                 }`}
               >
-                <span className="text-2xl">{getLanguageFlag(lang.code)}</span>
-                <div className="flex-1">
+                {getLanguageIndicator(lang.code)}
+                <div className="min-w-0 flex-1">
                   <div className="font-medium">{lang.name}</div>
-                  <div className="text-sm text-gray-500">{lang.nativeName}</div>
+                  <div className="text-sm text-studio-text-dim">{lang.nativeName}</div>
                   {lang.rtl && (
-                    <div className="text-xs text-blue-600">RTL Layout</div>
+                    <div className="text-xs text-studio-accent">RTL Layout</div>
                   )}
                 </div>
-                {currentLanguage === lang.code && (
-                  <ChevronRight className="h-4 w-4" />
+                {activeLanguageCode === lang.code && (
+                  <Check size={14} className="shrink-0 text-studio-accent" aria-hidden="true" />
                 )}
               </button>
             ))}

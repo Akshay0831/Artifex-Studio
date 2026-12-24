@@ -1,18 +1,5 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { 
-  Sliders, 
-  Activity, 
-  Volume2, 
-  RotateCcw, 
-  Download,
-  Upload,
-  Settings2,
-  Zap,
-  Droplets,
-  BarChart3
-} from 'lucide-react';
-import { useStudioStore } from '../../core/useStudioStore';
-import { useAudioComposition } from '../../hooks/useAudioComposition';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { StudioNativeSelect } from '../../core/ui/Controls';
 
 interface AudioEffect {
   id: string;
@@ -30,9 +17,6 @@ interface EQBand {
 }
 
 const AudioEffectsProcessor: React.FC = () => {
-  const { yAudio } = useStudioStore();
-  const { compose } = useAudioComposition();
-  
   const [effects, setEffects] = useState<AudioEffect[]>([
     {
       id: 'eq',
@@ -184,7 +168,7 @@ const AudioEffectsProcessor: React.FC = () => {
     }
   };
 
-  const renderEQ = () => {
+  const renderEQ = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
 
@@ -247,11 +231,11 @@ const AudioEffectsProcessor: React.FC = () => {
       const freq = band.frequency;
       ctx.fillText(freq >= 1000 ? `${freq/1000}k` : `${freq}`, x, height - 5);
     });
-  };
+  }, [eqBands]);
 
   useEffect(() => {
     renderEQ();
-  }, [eqBands]);
+  }, [renderEQ]);
 
   const renderCompressor = () => {
     const effect = effects.find(e => e.id === 'compressor');
@@ -286,7 +270,7 @@ const AudioEffectsProcessor: React.FC = () => {
     );
   };
 
-  const renderSpectrum = () => {
+  const renderSpectrum = useCallback(() => {
     if (!analysisData) return null;
 
     const canvas = canvasRef.current;
@@ -325,11 +309,11 @@ const AudioEffectsProcessor: React.FC = () => {
     ctx.moveTo(0, rmsY);
     ctx.lineTo(width, rmsY);
     ctx.stroke();
-  };
+  }, [analysisData]);
 
   useEffect(() => {
     renderSpectrum();
-  }, [analysisData]);
+  }, [renderSpectrum]);
 
   const selectedEffectData = effects.find(e => e.id === selectedEffect);
 
@@ -398,15 +382,16 @@ const AudioEffectsProcessor: React.FC = () => {
               <div className="flex justify-between items-center">
                 <h3 className="text-lg font-semibold text-studio-text">Multi-band EQ</h3>
                 <div className="flex gap-2">
-                  <select
-                    className="px-2 py-1 bg-studio-panel border border-studio-border rounded text-sm"
+                  <StudioNativeSelect
+                    className="w-40 rounded px-2 py-1 text-xs"
+                    title="Choose an EQ preset"
                     onChange={(e) => applyPreset(e.target.value)}
                   >
                     <option>Custom</option>
                     <option>Vocal</option>
                     <option>Bass</option>
                     <option>Mastering</option>
-                  </select>
+                  </StudioNativeSelect>
                   <button 
                     onClick={() => setEqBands(eqBands.map(band => ({ ...band, gain: 0, q: 1.0 })))}
                     className="px-2 py-1 bg-studio-hover rounded text-sm text-studio-text"

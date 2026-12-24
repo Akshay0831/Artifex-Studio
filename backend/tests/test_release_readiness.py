@@ -1,3 +1,4 @@
+import importlib.util
 import runpy
 from pathlib import Path
 from unittest.mock import patch
@@ -8,7 +9,6 @@ from ai_models.model_training import TrainingMetrics
 from app import app
 from fastapi.testclient import TestClient
 from routes.scaling import scaling
-from routes.scaling.scaling import startup_event as scaling_startup_event
 from utils.sanitization import sanitize_html
 from websocket_handler import manager
 
@@ -53,10 +53,6 @@ def test_websocket_extensions_register_core_handlers():
     }.issubset(manager.handlers)
 
 
-def test_scaling_startup_hook_is_registered_once():
-    assert app.router.on_startup.count(scaling_startup_event) == 1
-
-
 def test_scaling_lifecycle_starts_and_stops_components_once():
     with patch.object(scaling.profiler, "start") as profiler_start, patch.object(
         scaling.cache_manager, "start"
@@ -95,6 +91,20 @@ def test_health_reports_the_application_version():
 
     assert response.status_code == 200
     assert response.json()["version"] == app.version
+    assert response.json()["websocket_available"] is any(
+        importlib.util.find_spec(module) is not None
+        for module in ("websockets", "wsproto")
+    )
+
+
+def test_websocket_endpoint_accepts_generation_transport():
+    with TestClient(app) as client:
+        with client.websocket_connect("/ws") as websocket:
+            websocket.send_json({"type": "unsupported_smoke_test_action"})
+            response = websocket.receive_json()
+
+    assert response["type"] == "error"
+    assert response["operation"] == "unsupported_smoke_test_action"
 
 
 def test_release_asset_size_must_be_below_github_limit():

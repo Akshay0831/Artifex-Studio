@@ -1,0 +1,10 @@
+.art-image-adjustments:disabled,
+.art-image-adjustments[aria-disabled='true'] {
+  opacity: 0.55;
+}
+
+.art-image-adjustments input:disabled,
+.art-image-adjustments button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}

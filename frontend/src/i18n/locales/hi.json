@@ -8,8 +8,6 @@
   },
   "navigation": {
     "home": "होम",
-    "imageEditor": "इमेज एडिटर",
-    "audioMixer": "ऑडियो मिक्सर",
     "chat": "चैट",
     "settings": "सेटिंग्स",
     "help": "मदद",
@@ -26,9 +24,8 @@
       "cancel": "रद्द करें"
     }
   },
-  
   "production": {
-    "dashboard": "प्रोडक्शन डैशबोर्ड",
+    "title": "प्रोडक्शन डैशबोर्ड",
     "lastUpdated": "अंतिम अपडेट",
     "refresh": "रिफ्रेश",
     "systemHealth": "सिस्टम स्वास्थ्य",
