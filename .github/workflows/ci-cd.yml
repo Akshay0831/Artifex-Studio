@@ -73,7 +73,7 @@ jobs:
 
   resolve-release-version:
     name: Resolve next alpha version
-    if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' }}
+    if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.base_ref == 'main') || github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -99,8 +99,8 @@ jobs:
           echo "version=0.1.0-alpha.${next}" >> "$GITHUB_OUTPUT"
 
   build-release:
-    name: Build ${{ matrix.platform }} alpha bundle
-    if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' }}
+    name: Build and smoke-test ${{ matrix.platform }}
+    if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.base_ref == 'main') || github.event_name == 'workflow_dispatch' }}
     needs: [backend-tests, frontend-checks, resolve-release-version]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
@@ -153,6 +153,7 @@ jobs:
         run: python packaging/build_release.py --version "${{ needs.resolve-release-version.outputs.version }}" --timeout 180
 
       - name: Upload alpha bundle
+        if: ${{ github.event_name != 'pull_request' }}
         uses: actions/upload-artifact@v7
         with:
           name: artifex-${{ matrix.platform }}-${{ runner.arch }}
@@ -195,6 +196,7 @@ jobs:
           - More reliable dock previews and synchronized note/velocity editing.
           - Explicit unavailable-generation errors; no mock outputs.
           - Hardened startup, extension loading, and packaged-app smoke checks.
+          - Bundle kernels dependency data required for cross-platform startup.
 
           ## Known limitations
           - Audio rendering/composition, audio-reference analysis/transcription, reference-conditioned generation, project sharing, and training are not implemented.

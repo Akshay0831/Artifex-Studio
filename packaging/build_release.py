@@ -150,6 +150,7 @@ def build_release(version: str, timeout: int) -> Path:
     ]
     for package in ("torch", "diffusers", "transformers", "librosa", "websockets"):
         command.extend(["--collect-all", package])
+    command.extend(["--collect-data", "kernels"])
     for module in (
         "extensions.art_extension",
         "extensions.audio_extension",

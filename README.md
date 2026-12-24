@@ -2,28 +2,18 @@
 
 Artifex Studio is a local-first creative studio with a React/TypeScript frontend and FastAPI backend. It combines image editing and generation workflows with audio composition tools; provider/model availability depends on the configured backend and is not guaranteed by the UI alone.
 
-## Key Capabilities
-- **Image Editing**: Canvas editing, generation controls, and post-generation palette/color-limit options
-- **Projects and References**: Edit local project metadata, store image/audio references, preview originals, and import/export portable project bundles
-- **Audio Tools**: Multi-track editing foundations; audio generation currently reports unavailable because no production composition backend is configured
-- **Provider Integration**: Optional cloud profiles and local Ollama/LM Studio text-model profiles
-- **Cross-Platform**: Native support for Windows, macOS, and Linux
-- **Persistence**: Project metadata, editor state, and validated reference files stored locally
-- **Web Interface**: Modern React frontend with Tailwind CSS UI
+## Key Capabilities & Features
+- **Image editing and palettes**: Canvas/layer editing, generation controls, fixed palettes, color limits, dithering, alpha preservation, and extracted output palettes. A selected local reference can supply a palette without sending its image to a model.
+- **Projects and references**: Edit project names, descriptions, and tags; upload, preview, and reuse local image/audio references; import/export bundles with project metadata, original reference assets, and per-project Yjs editor state.
+- **Audio editing**: A multi-track arranger supports draggable song sections, piano/drum MIDI, synchronized velocity editing, scoped changes, effects, undo/redo, and MIDI export. Audio composition/rendering is unavailable.
+- **Model and provider integration**: Optional cloud profiles; Ollama/LM Studio text models can refine Art prompts and edit selected MIDI ranges. These text models do not provide image/audio generation or reference analysis.
+- **Adaptive workspace**: Panels can be reordered, stacked, or split horizontally/vertically; sizes and collapsed state persist. Art has a separate Canvas/Layers/Tool Options workspace.
+- **Local MIDI templates**: Deterministic editable patterns and rule-based chords are available; they are not AI-generated, reference-conditioned, or rendered audio.
+- **Local-first and cross-platform**: Project metadata, editor state, and validated references are stored locally. Native bundles target Windows, macOS, and Linux; the web UI uses React and Tailwind CSS.
 
-## Features
+> **Capability status:** Project sharing/authorization, reference-conditioned image generation, audio-reference analysis/MIDI extraction, and training are not implemented. Audio composition returns an explicit unavailable error; no placeholder output is reported as generated audio.
 
-- **Palette constraints**: Fixed palettes, maximum color counts, extracted output palettes, dithering, and alpha preservation
-- **Reference palettes**: Extract a bounded palette from an explicitly selected image reference and apply it as fixed post-generation colors; the source image is not sent to the model
-- **Project metadata**: Create projects and edit their names, descriptions, and tags in either editor sidebar
-- **Portable projects**: Export/import bundles containing project metadata, original reference assets, and per-project Yjs editor state
-- **Local references**: Image/audio references can be uploaded, previewed, and reused from the Art and Audio sidebars
-- **Local text models**: Discover installed Ollama or LM Studio models, configure a loopback endpoint and temperature, and use the selected model for Art prompt refinement and range-scoped MIDI edits
-- **Adaptive workspace**: Panels can be dragged to reorder, stack, or split horizontally/vertically; each panel stays independently visible, and split sizes and collapsed state persist
-- **Local MIDI templates**: Deterministic, editable MIDI patterns are available; they are not AI-generated, reference-conditioned, or rendered audio
-- **Audio timeline**: An FL Studio-style arranger supports draggable/resizable song sections, drag-painted and movable piano/drum notes, synchronized velocity editing, scoped MIDI changes, and undo/redo
-
-## Screenshots
+## Screenshots & Workspace Appearance and Layout
 
 These screenshots show original sample content in the local **Artifex Studio — Sample Showcase** project. The Audio Mixer image shows editable MIDI, not rendered audio.
 
@@ -35,20 +25,16 @@ These screenshots show original sample content in the local **Artifex Studio —
 
 ![Audio Mixer showing a MIDI drum pattern in the Sample Showcase project](screenshots/sample-audio-arrangement.png)
 
-## Workspace appearance and layout
+### Workspace appearance and layout
 - Theme, accent, spacing, density, corner radius, and motion preferences are configurable and persist locally.
 - Studio panels form a saved, resizable split tree with no fixed dock count or tab groups. Drag a panel onto another to stack it vertically, or use an edge to split; Art has an independent Canvas/Layers/Tool Options workspace.
 - Proposals and project history appear in the History & Activity dock when populated. Reduced-motion preferences are respected.
-- Audio tools provide deterministic, editable MIDI templates and rule-based chords; audio rendering and composition are not available.
-- Ollama and LM Studio profiles support text inference for Art prompt refinement and selected-track/section/range MIDI edits, not image/audio generation or reference analysis.
 - The frontend uses same-origin HTTP and WebSocket requests by default. Image/audio generation requires a connected backend WebSocket.
-
-> **Capability status:** Project sharing/authorization, reference-conditioned image generation, audio-reference analysis/MIDI extraction, and training are not implemented. Audio composition currently returns an explicit unavailable error; no placeholder output is reported as generated audio.
 
 ## 📦 Installation
 
 ### Quick Start
-Each successful push to `main` triggers backend tests, frontend checks, native bundle builds, and packaged-app smoke tests. Passing runs publish numbered `v0.1.0-alpha.N` GitHub prereleases. `dev` runs validation only; manually dispatching this workflow on `dev` creates downloadable workflow artifacts but no release.
+Pull requests targeting `main` run backend/frontend checks and cross-platform bundle smoke tests but do not publish. Successful pushes to `main` repeat those checks and publish numbered `v0.1.0-alpha.N` GitHub prereleases. `dev` pushes run validation only; manually dispatching this workflow on `dev` creates downloadable workflow artifacts but no release.
 
 1. Download the Windows, Linux, or macOS ZIP from the [GitHub prereleases](https://github.com/Akshay0831/Artifex-Studio/releases) page.
 2. Extract it into a user-writable folder and launch `ArtifexStudio.exe` on Windows or `ArtifexStudio` on macOS/Linux.
