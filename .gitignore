@@ -145,3 +145,6 @@ backend/models/*
 !backend/models/asset_pipeline_schemas.py
 !backend/models/plugin_manifest_schemas.py
 studio_output/
+
+# Local editor projects are user data, not source fixtures.
+backend/data/projects/

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Search, X, ChevronDown, ChevronUp, Grid, List, Star } from 'lucide-react';
 import { cn } from '../../utils/cn';
 import { MaterialButton } from '../common/MaterialButton';
+import { StudioNativeSelect } from '../../core/ui/Controls';
 
 interface Tool {
   id: string;
@@ -109,7 +110,7 @@ const ToolLookup: React.FC<ToolLookupProps> = ({
 
   return (
     <div ref={containerRef} className={cn(
-      "relative w-full max-w-md",
+      "relative w-full",
       compact && "w-full"
     )}>
       {/* Lookup Input */}
@@ -126,6 +127,7 @@ const ToolLookup: React.FC<ToolLookupProps> = ({
           ref={inputRef}
           type="text"
           placeholder={getSelectedTool()?.name || placeholder}
+          title={getSelectedTool()?.name || placeholder}
           value={isExpanded ? searchTerm : getSelectedTool()?.name || searchTerm}
           onChange={(e) => setSearchTerm(e.target.value)}
           onFocus={() => {
@@ -161,7 +163,7 @@ const ToolLookup: React.FC<ToolLookupProps> = ({
 
       {/* Dropdown Menu */}
       {isExpanded && (
-        <div className="absolute top-full left-0 right-0 mt-1 bg-studio-panel border border-studio-border rounded-lg shadow-xl z-50 max-h-96 overflow-hidden">
+        <div className="absolute top-full left-0 right-0 mt-1 bg-studio-panel border border-studio-border rounded-lg shadow-xl z-50 max-h-72 overflow-hidden">
           {/* Header */}
           <div className="p-3 border-b border-studio-border flex items-center justify-between">
             <div className="flex-1 relative">
@@ -187,17 +189,17 @@ const ToolLookup: React.FC<ToolLookupProps> = ({
                 {showGrid ? <List size={14} /> : <Grid size={14} />}
               </MaterialButton>
               {showCategories && categories.length > 1 && (
-                <select
+                <StudioNativeSelect
                   value={selectedCategory}
                   onChange={(e) => setSelectedCategory(e.target.value)}
-                  className="bg-studio-background border border-studio-border rounded px-2 py-1 text-sm outline-none focus:outline-none focus:ring-1 focus:ring-studio-accent"
+                  className="h-8 max-w-32 rounded px-2 py-1 text-xs"
                   aria-label="Filter tools by category"
                 >
                   <option value="all">All Categories</option>
                   {categories.map(category => (
                     <option key={category} value={category}>{category}</option>
                   ))}
-                </select>
+                </StudioNativeSelect>
               )}
             </div>
           </div>
@@ -257,18 +259,18 @@ const ToolLookup: React.FC<ToolLookupProps> = ({
                     key={tool.id}
                     onClick={() => handleToolClick(tool)}
                     className={cn(
-                      "flex w-full min-w-0 items-center gap-3 p-3 text-left transition-all",
+                      "flex w-full min-w-0 items-center gap-2 px-2.5 py-2 text-left transition-all",
                       selectedTool === tool.id ? "bg-studio-accent text-white" : "hover:bg-studio-hover"
                     )}
                   >
-                    <tool.icon size={18} />
+                    <tool.icon size={16} className="shrink-0" />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
-                        <span className="whitespace-normal break-words font-medium">{tool.name}</span>
+                        <span className="whitespace-normal break-words text-xs font-semibold">{tool.name}</span>
                         {tool.popular && <Star size={12} className="text-yellow-400" />}
                       </div>
-                      <div className="whitespace-normal break-words text-sm text-studio-text-dim">{tool.description}</div>
-                      <div className="text-xs text-studio-text-dim mt-1">{tool.category}</div>
+                      <div className={`whitespace-normal break-words text-xs leading-tight ${selectedTool === tool.id ? 'text-white/80' : 'text-studio-text-dim'}`}>{tool.description}</div>
+                      <div className={`mt-0.5 text-[10px] leading-tight ${selectedTool === tool.id ? 'text-white/70' : 'text-studio-text-dim'}`}>{tool.category}</div>
                     </div>
                   </button>
                 ))}

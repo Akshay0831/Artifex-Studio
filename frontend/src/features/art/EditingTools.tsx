@@ -38,7 +38,6 @@ const EditingTools: React.FC<EditingToolsProps> = ({
   contentBounds,
   onDocumentBoundsChange,
 }) => {
-  const [selectedShape, setSelectedShape] = useState<ShapeType>(ShapeType.RECTANGLE);
   const [fontSize, setFontSize] = useState<number>(24);
   const [fontFamily, setFontFamily] = useState<string>('sans-serif');
   const [cropWidth, setCropWidth] = useState<number>(512);
@@ -57,6 +56,7 @@ const EditingTools: React.FC<EditingToolsProps> = ({
   const currentBoundsTop = currentBounds?.top;
   const currentBoundsWidth = currentBounds?.width;
   const currentBoundsHeight = currentBounds?.height;
+  const selectedShape = toolSettings.shapeType ?? ShapeType.RECTANGLE;
 
   useEffect(() => {
     if (!canvas) {
@@ -102,17 +102,21 @@ const EditingTools: React.FC<EditingToolsProps> = ({
     setCropTop(currentBoundsTop);
   }, [currentBoundsLeft, currentBoundsTop, currentBoundsWidth, currentBoundsHeight]);
 
-  // Bind mouse click for text placement when TEXT tool is active
+  // Place text at the Fabric scene coordinate, not the viewport coordinate.
   useEffect(() => {
     if (!canvas || activeTool !== ToolType.TEXT) return;
 
     const handleCanvasClick = (opt: any) => {
-      if (!opt.pointer) return;
+      if (opt.target instanceof IText) {
+        opt.target.enterEditing();
+        return;
+      }
+      const point = canvas.getScenePoint(opt.e);
       const text = new IText('Double-click to edit', {
-        left: opt.pointer.x,
-        top: opt.pointer.y,
-        fontSize: fontSize,
-        fontFamily: fontFamily,
+        left: point.x,
+        top: point.y,
+        fontSize,
+        fontFamily,
         fill: toolSettings.brushColor,
         selectable: true,
         editable: true,
@@ -121,7 +125,7 @@ const EditingTools: React.FC<EditingToolsProps> = ({
       canvas.add(text);
       canvas.setActiveObject(text);
       canvas.renderAll();
-      toast.success('Text placed. Double-click to type.');
+      toast.success('Text placed. Start typing to edit; click it again later to resume editing.');
     };
 
     canvas.on('mouse:down', handleCanvasClick);
@@ -129,42 +133,6 @@ const EditingTools: React.FC<EditingToolsProps> = ({
       canvas.off('mouse:down', handleCanvasClick);
     };
   }, [canvas, activeTool, fontSize, fontFamily, toolSettings.brushColor]);
-
-  // Handle shape placement
-  const addShapeToCanvas = (type: ShapeType) => {
-    if (!canvas) return;
-    let shapeObj: fabric.Object;
-
-    const commonProps = {
-      left: 150,
-      top: 150,
-      fill: toolSettings.fillColor || '#4f46e5',
-      stroke: toolSettings.strokeColor || '#ffffff',
-      strokeWidth: toolSettings.strokeWidth || 2,
-      opacity: toolSettings.opacity ?? 1,
-    };
-
-    switch (type) {
-      case ShapeType.CIRCLE:
-        shapeObj = new fabric.Circle({ ...commonProps, radius: 50 });
-        (shapeObj as any).layerName = 'Circle';
-        break;
-      case ShapeType.TRIANGLE:
-        shapeObj = new fabric.Triangle({ ...commonProps, width: 100, height: 100 });
-        (shapeObj as any).layerName = 'Triangle';
-        break;
-      case ShapeType.RECTANGLE:
-      default:
-        shapeObj = new fabric.Rect({ ...commonProps, width: 100, height: 100 });
-        (shapeObj as any).layerName = 'Rectangle';
-        break;
-    }
-
-    canvas.add(shapeObj);
-    canvas.setActiveObject(shapeObj);
-    canvas.renderAll();
-    toast.success(`${type} added to canvas`);
-  };
 
   // Apply real Fabric filters to active image object
   const applyImageFilters = (b: number, c: number, s: number, bl: number) => {
@@ -458,7 +426,9 @@ const EditingTools: React.FC<EditingToolsProps> = ({
           <div className="grid grid-cols-3 gap-2">
             <button
               type="button"
-              onClick={() => { setSelectedShape(ShapeType.RECTANGLE); addShapeToCanvas(ShapeType.RECTANGLE); }}
+              title="Choose Rectangle, then drag on the canvas to size it"
+              aria-pressed={selectedShape === ShapeType.RECTANGLE}
+              onClick={() => onSettingsChange({ shapeType: ShapeType.RECTANGLE })}
               className={`p-2 border rounded flex flex-col items-center gap-1 text-xs ${
                 selectedShape === ShapeType.RECTANGLE ? 'bg-studio-accent text-white border-studio-accent' : 'bg-black/30 border-studio-border hover:bg-studio-hover'
               }`}
@@ -468,7 +438,9 @@ const EditingTools: React.FC<EditingToolsProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => { setSelectedShape(ShapeType.CIRCLE); addShapeToCanvas(ShapeType.CIRCLE); }}
+              title="Choose Ellipse, then drag on the canvas to size it"
+              aria-pressed={selectedShape === ShapeType.CIRCLE}
+              onClick={() => onSettingsChange({ shapeType: ShapeType.CIRCLE })}
               className={`p-2 border rounded flex flex-col items-center gap-1 text-xs ${
                 selectedShape === ShapeType.CIRCLE ? 'bg-studio-accent text-white border-studio-accent' : 'bg-black/30 border-studio-border hover:bg-studio-hover'
               }`}
@@ -478,7 +450,9 @@ const EditingTools: React.FC<EditingToolsProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => { setSelectedShape(ShapeType.TRIANGLE); addShapeToCanvas(ShapeType.TRIANGLE); }}
+              title="Choose Triangle, then drag on the canvas to size it"
+              aria-pressed={selectedShape === ShapeType.TRIANGLE}
+              onClick={() => onSettingsChange({ shapeType: ShapeType.TRIANGLE })}
               className={`p-2 border rounded flex flex-col items-center gap-1 text-xs ${
                 selectedShape === ShapeType.TRIANGLE ? 'bg-studio-accent text-white border-studio-accent' : 'bg-black/30 border-studio-border hover:bg-studio-hover'
               }`}
@@ -487,6 +461,7 @@ const EditingTools: React.FC<EditingToolsProps> = ({
               <span className="text-[10px]">Triangle</span>
             </button>
           </div>
+          <p className="text-[10px] text-studio-text-dim">Drag on the canvas to draw the selected shape.</p>
 
           <label className="flex items-center justify-between text-xs">
             <span className="text-[10px] text-studio-text-dim uppercase">Fill Color</span>

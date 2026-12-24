@@ -1,5 +1,32 @@
 import { useEffect, useCallback } from 'react'
 
+export interface EditorHistoryActions {
+  canUndo: () => boolean
+  undo: () => void
+  canRedo: () => boolean
+  redo: () => void
+}
+
+let activeEditorHistory: { token: symbol; actions: EditorHistoryActions } | null = null
+
+export function registerEditorHistory(actions: EditorHistoryActions) {
+  const registration = { token: Symbol('editor-history'), actions }
+  activeEditorHistory = registration
+  return () => {
+    if (activeEditorHistory?.token === registration.token) {
+      activeEditorHistory = null
+    }
+  }
+}
+
+function undoActiveEditor() {
+  if (activeEditorHistory?.actions.canUndo()) activeEditorHistory.actions.undo()
+}
+
+function redoActiveEditor() {
+  if (activeEditorHistory?.actions.canRedo()) activeEditorHistory.actions.redo()
+}
+
 export interface Shortcut {
   key: string
   ctrl?: boolean
@@ -14,13 +41,20 @@ export interface Shortcut {
 export function useKeyboardShortcuts(shortcuts: Shortcut[]) {
   
   const handleKeyPress = useCallback((event: KeyboardEvent) => {
+    if (
+      event.target instanceof HTMLElement &&
+      (event.target.isContentEditable || event.target.closest('input, textarea, select, [contenteditable="true"]'))
+    ) {
+      return
+    }
+
     for (const shortcut of shortcuts) {
       const matchesKey = event.key.toLowerCase() === shortcut.key.toLowerCase()
-      const matchesModifiers = 
-        (shortcut.ctrl || false) === event.ctrlKey &&
+      const matchesModifiers =
+        (shortcut.ctrl ? event.ctrlKey || event.metaKey : !event.ctrlKey && !event.metaKey) &&
         (shortcut.shift || false) === event.shiftKey &&
         (shortcut.alt || false) === event.altKey &&
-        (shortcut.meta || false) === event.metaKey
+        (!shortcut.meta || event.metaKey)
 
       if (matchesKey && matchesModifiers) {
         event.preventDefault()
@@ -67,14 +101,22 @@ export const COMMON_SHORTCUTS: Shortcut[] = [
     key: 'z',
     ctrl: true,
     description: 'Undo',
-    action: () => console.log('Undo'),
+    action: undoActiveEditor,
+    category: 'Edit'
+  },
+  {
+    key: 'z',
+    ctrl: true,
+    shift: true,
+    description: 'Redo',
+    action: redoActiveEditor,
     category: 'Edit'
   },
   {
     key: 'y',
     ctrl: true,
     description: 'Redo',
-    action: () => console.log('Redo'),
+    action: redoActiveEditor,
     category: 'Edit'
   },
   {

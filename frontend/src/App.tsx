@@ -27,7 +27,7 @@ interface AppProps {
 const DEFAULT_APP_LAYOUT: DockLayoutNode = {
   kind: 'split',
   axis: 'horizontal',
-  ratio: 0.22,
+  ratio: 0.2,
   first: { kind: 'panel', panelId: 'controls' },
   second: {
     kind: 'split',
@@ -36,6 +36,22 @@ const DEFAULT_APP_LAYOUT: DockLayoutNode = {
     first: { kind: 'panel', panelId: 'editor' },
     second: { kind: 'panel', panelId: 'history' },
   },
+};
+
+const ART_APP_LAYOUT: DockLayoutNode = {
+  kind: 'split',
+  axis: 'horizontal',
+  ratio: 0.2,
+  first: { kind: 'panel', panelId: 'controls' },
+  second: { kind: 'panel', panelId: 'editor' },
+}
+
+const AUDIO_APP_LAYOUT: DockLayoutNode = {
+  kind: 'split',
+  axis: 'horizontal',
+  ratio: 0.2,
+  first: { kind: 'panel', panelId: 'controls' },
+  second: { kind: 'panel', panelId: 'editor' },
 }
 
 function InnerApp({ extensions }: AppProps) {
@@ -233,7 +249,15 @@ function InnerApp({ extensions }: AppProps) {
             </div>
           )}
           <DockWorkspace
-            defaultLayout={DEFAULT_APP_LAYOUT}
+            key={activeExt.id}
+            storageKey={activeExt.id === 'audio' ? 'studio-dock-layout:audio:v1' : undefined}
+            defaultLayout={
+              activeExt.id === 'audio'
+                ? AUDIO_APP_LAYOUT
+                : activeExt.id === 'art'
+                  ? ART_APP_LAYOUT
+                  : DEFAULT_APP_LAYOUT
+            }
             panels={[
               {
                 id: 'controls',
@@ -255,7 +279,7 @@ function InnerApp({ extensions }: AppProps) {
                   </StudioErrorBoundary>
                 ),
               },
-              {
+              ...(activeExt.id === 'audio' || activeExt.id === 'art' ? [] : [{
                 id: 'history',
                 title: 'History & Activity',
                 icon: History,
@@ -266,7 +290,7 @@ function InnerApp({ extensions }: AppProps) {
                     onProposalAdded={setActivityAttentionKey}
                   />
                 ),
-              },
+              }]),
             ]}
           />
         </div>

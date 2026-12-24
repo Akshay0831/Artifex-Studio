@@ -26,7 +26,7 @@ export const ApiStatusChecker: React.FC = () => {
       } else {
         setHealthStatus('error');
       }
-    } catch (error) {
+    } catch {
       setHealthStatus('error');
     } finally {
       setIsChecking(false);

@@ -125,7 +125,9 @@ const ChatPanel: React.FC<ChatPanelProps> = ({ activeExtension, onProposalAdded 
         {!ActivityPanel && proposalList.length === 0 && history.length === 0 && (
           <div className="flex h-full min-h-32 flex-col items-center justify-center gap-2 p-4 text-center">
             <History size={20} className="text-studio-text-dim" aria-hidden="true" />
-            <p className="text-sm font-medium text-studio-text">No project activity yet</p>
+            <p className="text-sm font-medium text-studio-text">
+              No project activity yet
+            </p>
             <p className="max-w-xs text-xs text-studio-text-dim">
               Proposals and editor history will appear here as you work.
             </p>

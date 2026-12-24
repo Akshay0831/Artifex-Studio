@@ -21,6 +21,49 @@ export const StudioNativeSelect = forwardRef<
 
 StudioNativeSelect.displayName = 'StudioNativeSelect';
 
+export interface StudioSegmentedOption {
+  id: string
+  label: string
+  title?: string
+  icon?: React.ComponentType<{ size?: number | string; className?: string }>
+}
+
+export const StudioSegmentedControl: React.FC<{
+  label: string
+  options: StudioSegmentedOption[]
+  value: string
+  onChange: (value: string) => void
+  className?: string
+}> = ({ label, options, value, onChange, className }) => (
+  <div
+    role="group"
+    aria-label={label}
+    className={`flex min-w-0 items-center rounded-md border border-studio-border bg-studio-panel p-0.5 ${className || ''}`}
+  >
+    {options.map(option => {
+      const Icon = option.icon
+      const active = value === option.id
+      return (
+        <button
+          key={option.id}
+          type="button"
+          aria-pressed={active}
+          title={option.title || option.label}
+          onClick={() => onChange(option.id)}
+          className={`flex min-h-7 min-w-0 items-center justify-center gap-1 rounded px-2 py-1 text-[10px] font-bold transition-colors ${
+            active
+              ? 'bg-studio-accent text-white'
+              : 'text-studio-text-dim hover:bg-studio-hover hover:text-studio-text'
+          }`}
+        >
+          {Icon && <Icon size={12} aria-hidden="true" />}
+          <span className="truncate">{option.label}</span>
+        </button>
+      )
+    })}
+  </div>
+)
+
 export const StudioToggle: React.FC<StudioControlProps> = ({ label, yMap, stateKey, className }) => {
   const [enabled, setEnabled] = useState(false);
 

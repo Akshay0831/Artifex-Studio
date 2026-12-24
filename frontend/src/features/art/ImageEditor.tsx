@@ -1,5 +1,15 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Canvas, PencilBrush, FabricImage, Point, Rect } from 'fabric';
+import {
+  Canvas,
+  PencilBrush,
+  FabricImage,
+  FabricObject,
+  Group,
+  Point,
+  Rect,
+  Circle,
+  Triangle,
+} from 'fabric';
 import {
   Download,
   Undo2,
@@ -16,13 +26,14 @@ import {
   Wand2,
 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
+import { registerEditorHistory } from '../../core/KeyboardShortcuts';
 import { useStudioStore } from '../../core/useStudioStore';
 import { useWorktree } from '../../core/useWorktree';
 import { useImageEditor } from './hooks/useImageEditor';
 import { DockWorkspace, type DockLayoutNode } from '../../components/layout/DockWorkspace';
 import LayerManager from './LayerManager';
 import EditingTools from './EditingTools';
-import { ToolType, ToolSettings } from './types';
+import { ShapeType, ToolType, ToolSettings } from './types';
 import ArtToolLookup from './ArtToolLookup';
 import { useToolShortcuts } from './hooks/useToolShortcuts';
 import './art-image-editor.css';
@@ -59,6 +70,83 @@ const DEFAULT_ART_EDITOR_LAYOUT: DockLayoutNode = {
   },
 };
 
+type ArtCanvasObject = FabricObject & {
+  layerName?: string;
+  isEraser?: boolean;
+  isPaintLayer?: boolean;
+  isTransient?: boolean;
+  isMask?: boolean;
+  isMarquee?: boolean;
+};
+
+type ArtPaintLayer = Group & ArtCanvasObject;
+
+type CanvasGesture =
+  | {
+      kind: 'shape';
+      start: Point;
+      shapeType: ShapeType;
+      object: ArtCanvasObject;
+    }
+  | {
+      kind: 'crop';
+      start: Point;
+      object: Rect & ArtCanvasObject;
+    };
+
+function createShapePreview(
+  shapeType: ShapeType,
+  point: Point,
+  settings: ToolSettings,
+): ArtCanvasObject {
+  const options = {
+    left: point.x,
+    top: point.y,
+    originX: 'left' as const,
+    originY: 'top' as const,
+    fill: settings.fillColor,
+    stroke: settings.strokeColor,
+    strokeWidth: settings.strokeWidth,
+    strokeDashArray: [4, 3],
+    opacity: Math.min(settings.opacity, 0.65),
+    selectable: false,
+    evented: false,
+    objectCaching: false,
+  };
+  const object = shapeType === ShapeType.CIRCLE
+    ? new Circle({ ...options, radius: 1 })
+    : shapeType === ShapeType.TRIANGLE
+      ? new Triangle({ ...options, width: 1, height: 1 })
+      : new Rect({ ...options, width: 1, height: 1 });
+  return Object.assign(object, { isTransient: true });
+}
+
+function updateShapePreview(
+  object: ArtCanvasObject,
+  shapeType: ShapeType,
+  start: Point,
+  end: Point,
+) {
+  const deltaX = end.x - start.x;
+  const deltaY = end.y - start.y;
+  if (shapeType === ShapeType.CIRCLE) {
+    const diameter = Math.max(1, Math.abs(deltaX), Math.abs(deltaY));
+    object.set({
+      left: deltaX < 0 ? start.x - diameter : start.x,
+      top: deltaY < 0 ? start.y - diameter : start.y,
+      radius: diameter / 2,
+    });
+  } else {
+    object.set({
+      left: Math.min(start.x, end.x),
+      top: Math.min(start.y, end.y),
+      width: Math.max(1, Math.abs(deltaX)),
+      height: Math.max(1, Math.abs(deltaY)),
+    });
+  }
+  object.setCoords();
+}
+
 const ImageEditor: React.FC = () => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -78,7 +166,7 @@ const ImageEditor: React.FC = () => {
     canUndo,
     canRedo
   } = useImageEditor(yImage);
-  const { shortcuts: toolShortcuts, updateShortcut } = useToolShortcuts(
+  const { shortcuts: toolShortcuts } = useToolShortcuts(
     'studio-art-tool-shortcuts:v1',
     ART_TOOL_SHORTCUTS,
     setActiveTool,
@@ -94,12 +182,17 @@ const ImageEditor: React.FC = () => {
   const [isMaskMode] = useState<boolean>(false);
   const activeToolRef = useRef(activeTool);
   const isSpacePanningRef = useRef(isSpacePanning);
+  const toolSettingsRef = useRef<ToolSettings | null>(null);
   const activeImageDataRef = useRef<string | null | undefined>(undefined);
   const activeImagePreviewRef = useRef<boolean | null | undefined>(undefined);
   const imageLoadRevisionRef = useRef(0);
   const canvasRestoreRevisionRef = useRef(0);
   const canvasRestoreQueueRef = useRef(Promise.resolve());
   const isRestoringCanvasRef = useRef(false);
+  const isMutatingCanvasStructureRef = useRef(false);
+  const isFreeDrawingPathPendingRef = useRef(false);
+  const paintLayerRef = useRef<ArtPaintLayer | null>(null);
+  const canvasGestureRef = useRef<CanvasGesture | null>(null);
   const contentBoundsRef = useRef<CanvasBounds | null>(null);
   contentBoundsRef.current = contentBounds;
   const viewBoundsRef = useRef(DEFAULT_DOCUMENT_BOUNDS);
@@ -158,8 +251,10 @@ const ImageEditor: React.FC = () => {
     strokeColor: '#000000',
     strokeWidth: 2,
     opacity: 1,
-    blendMode: 'source-over'
+    blendMode: 'source-over',
+    shapeType: ShapeType.RECTANGLE,
   });
+  toolSettingsRef.current = toolSettings;
 
   const handleSettingsChange = (newSettings: Partial<ToolSettings>) => {
     setToolSettings(prev => ({ ...prev, ...newSettings }));
@@ -198,8 +293,14 @@ const ImageEditor: React.FC = () => {
     c.isDrawingMode = false;
 
     // History & Sync events
-    const handleMutation = () => {
-      if (isRestoringCanvasRef.current) return;
+    const handleMutation = (event?: { target?: FabricObject }) => {
+      const target = event?.target as ArtCanvasObject | undefined;
+      if (
+        isRestoringCanvasRef.current ||
+        isMutatingCanvasStructureRef.current ||
+        isFreeDrawingPathPendingRef.current ||
+        target?.isTransient
+      ) return;
       setContentBounds(getCanvasContentBounds(c));
       syncCanvasToYjs();
       pushSnapshot();
@@ -213,20 +314,61 @@ const ImageEditor: React.FC = () => {
 
     c.on('object:modified', handleMutation);
     c.on('object:added', handleMutation);
-    c.on('object:removed', handleMutation);
+    c.on('object:removed', event => {
+      if (event.target === paintLayerRef.current) paintLayerRef.current = null;
+      handleMutation(event);
+    });
     c.on('before:path:created', event => {
-      if (activeToolRef.current !== ToolType.ERASER) return;
-      const eraserPath = event.path as typeof event.path & {
-        isEraser?: boolean;
-        layerName?: string;
-      };
-      eraserPath.set({
-        globalCompositeOperation: 'destination-out',
+      isFreeDrawingPathPendingRef.current = true;
+      const stroke = event.path as ArtCanvasObject;
+      const isEraser = activeToolRef.current === ToolType.ERASER;
+      stroke.isTransient = true;
+      stroke.isEraser = isEraser;
+      stroke.set({
+        globalCompositeOperation: isEraser ? 'destination-out' : 'source-over',
         selectable: false,
         evented: false,
+        objectCaching: false,
       });
-      eraserPath.isEraser = true;
-      eraserPath.layerName = 'Eraser';
+    });
+    c.on('path:created', event => {
+      const stroke = event.path as ArtCanvasObject;
+      const isEraser = stroke.isEraser === true;
+      const existingLayer = paintLayerRef.current &&
+        c.getObjects().includes(paintLayerRef.current)
+        ? paintLayerRef.current
+        : c.getObjects().find(object =>
+          (object as ArtCanvasObject).isPaintLayer,
+        ) as ArtPaintLayer | undefined;
+      isMutatingCanvasStructureRef.current = true;
+      try {
+        c.remove(stroke);
+        if (isEraser && !existingLayer) return;
+
+        if (existingLayer) {
+          stroke.isTransient = false;
+          existingLayer.add(stroke);
+          existingLayer.setCoords();
+          paintLayerRef.current = existingLayer;
+        } else {
+          stroke.isTransient = false;
+          const paintLayer = new Group([stroke], {
+            subTargetCheck: false,
+            objectCaching: true,
+          }) as ArtPaintLayer;
+          paintLayer.layerName = 'Paint Layer';
+          paintLayer.isPaintLayer = true;
+          c.add(paintLayer);
+          paintLayerRef.current = paintLayer;
+        }
+      } finally {
+        isFreeDrawingPathPendingRef.current = false;
+        isMutatingCanvasStructureRef.current = false;
+      }
+      c.requestRenderAll();
+      setContentBounds(getCanvasContentBounds(c));
+      syncCanvasToYjs();
+      pushSnapshot();
     });
     c.on('selection:created', handleSelection);
     c.on('selection:updated', handleSelection);
@@ -253,6 +395,16 @@ const ImageEditor: React.FC = () => {
     let marqueeRect: Rect | null = null;
     let marqueeStartX = 0;
     let marqueeStartY = 0;
+    const removeTransientGesture = (
+      gesture: CanvasGesture | null = canvasGestureRef.current,
+    ) => {
+      if (!gesture) return;
+      if (canvasGestureRef.current === gesture) canvasGestureRef.current = null;
+      isMutatingCanvasStructureRef.current = true;
+      c.remove(gesture.object);
+      isMutatingCanvasStructureRef.current = false;
+      c.requestRenderAll();
+    };
 
     c.on('mouse:down', (opt: any) => {
       const evt = opt.e;
@@ -263,6 +415,40 @@ const ImageEditor: React.FC = () => {
         const pointer = c.getViewportPoint(evt);
         lastPosX = pointer.x;
         lastPosY = pointer.y;
+        return;
+      }
+
+      const activeTool = activeToolRef.current;
+      if (
+        evt.button === 0 &&
+        (activeTool === ToolType.SHAPE || activeTool === ToolType.CROP)
+      ) {
+        const point = c.getScenePoint(evt);
+        if (activeTool === ToolType.SHAPE) {
+          const settings = toolSettingsRef.current;
+          if (!settings) return;
+          const shapeType = settings.shapeType ?? ShapeType.RECTANGLE;
+          const object = createShapePreview(shapeType, point, settings);
+          canvasGestureRef.current = { kind: 'shape', start: point, shapeType, object };
+        } else {
+          const object = Object.assign(new Rect({
+            left: point.x,
+            top: point.y,
+            width: 1,
+            height: 1,
+            fill: 'rgba(99, 102, 241, 0.12)',
+            stroke: '#6366f1',
+            strokeWidth: 1,
+            strokeDashArray: [6, 4],
+            selectable: false,
+            evented: false,
+            objectCaching: false,
+          }), { isTransient: true });
+          canvasGestureRef.current = { kind: 'crop', start: point, object };
+        }
+        c.selection = false;
+        c.add(canvasGestureRef.current.object);
+        c.requestRenderAll();
         return;
       }
 
@@ -308,6 +494,24 @@ const ImageEditor: React.FC = () => {
         return;
       }
 
+      const gesture = canvasGestureRef.current;
+      if (gesture) {
+        const point = c.getScenePoint(opt.e);
+        if (gesture.kind === 'shape') {
+          updateShapePreview(gesture.object, gesture.shapeType, gesture.start, point);
+        } else {
+          gesture.object.set({
+            left: Math.min(gesture.start.x, point.x),
+            top: Math.min(gesture.start.y, point.y),
+            width: Math.max(1, Math.abs(point.x - gesture.start.x)),
+            height: Math.max(1, Math.abs(point.y - gesture.start.y)),
+          });
+          gesture.object.setCoords();
+        }
+        c.requestRenderAll();
+        return;
+      }
+
       if (isSelectingMarquee && marqueeRect) {
         const pointer = c.getScenePoint(opt.e);
         const left = Math.min(marqueeStartX, pointer.x);
@@ -319,10 +523,64 @@ const ImageEditor: React.FC = () => {
       }
     });
 
-    c.on('mouse:up', () => {
+    c.on('mouse:up', (opt: any) => {
       if (isDragging) {
         isDragging = false;
         c.selection = activeToolRef.current === ToolType.SELECT;
+      }
+
+      const gesture = canvasGestureRef.current;
+      if (gesture) {
+        const point = opt?.e ? c.getScenePoint(opt.e) : gesture.start;
+        canvasGestureRef.current = null;
+        if (gesture.kind === 'shape') {
+          const settings = toolSettingsRef.current;
+          if (!settings) {
+            removeTransientGesture(gesture);
+            return;
+          }
+          const dragDistance = Math.max(
+            Math.abs(point.x - gesture.start.x),
+            Math.abs(point.y - gesture.start.y),
+          );
+          const end = dragDistance < 3
+            ? new Point(gesture.start.x + 100, gesture.start.y + 100)
+            : point;
+          updateShapePreview(gesture.object, gesture.shapeType, gesture.start, end);
+          Object.assign(gesture.object, {
+            isTransient: false,
+            layerName: gesture.shapeType === ShapeType.CIRCLE
+              ? 'Circle'
+              : gesture.shapeType === ShapeType.TRIANGLE
+                ? 'Triangle'
+                : 'Rectangle',
+          });
+          gesture.object.set({
+            opacity: settings.opacity,
+            strokeDashArray: undefined,
+            selectable: true,
+            evented: true,
+            objectCaching: true,
+          });
+          gesture.object.setCoords();
+          c.setActiveObject(gesture.object);
+          c.fire('object:modified', { target: gesture.object });
+          c.requestRenderAll();
+          setActiveTool(ToolType.SELECT);
+        } else {
+          const left = Math.min(gesture.start.x, point.x);
+          const top = Math.min(gesture.start.y, point.y);
+          const width = Math.min(8192, Math.abs(point.x - gesture.start.x));
+          const height = Math.min(8192, Math.abs(point.y - gesture.start.y));
+          isMutatingCanvasStructureRef.current = true;
+          c.remove(gesture.object);
+          isMutatingCanvasStructureRef.current = false;
+          if (width >= 2 && height >= 2) {
+            handleDocumentBoundsChange({ left, top, width, height });
+          }
+          c.requestRenderAll();
+        }
+        return;
       }
 
       if (isSelectingMarquee) {
@@ -337,11 +595,17 @@ const ImageEditor: React.FC = () => {
       }
     });
 
+    const handlePointerCancel = () => removeTransientGesture();
+    window.addEventListener('pointercancel', handlePointerCancel);
+
     return () => {
+      window.removeEventListener('pointercancel', handlePointerCancel);
+      removeTransientGesture();
+      paintLayerRef.current = null;
       if (fabricRef.current === c) fabricRef.current = null;
       c.dispose();
     };
-  }, [syncCanvasToYjs, pushSnapshot, fabricRef]);
+  }, [handleDocumentBoundsChange, pushSnapshot, setActiveTool, syncCanvasToYjs, fabricRef]);
 
   useEffect(() => {
     if (!canvas) return;
@@ -365,6 +629,7 @@ const ImageEditor: React.FC = () => {
       if (!isCurrentCanvas()) return;
 
       try {
+        paintLayerRef.current = null;
         canvas.clear();
         canvas.backgroundColor = 'transparent';
         if (typeof savedCanvasData === 'string') {
@@ -381,6 +646,9 @@ const ImageEditor: React.FC = () => {
         }
 
         if (!isCurrentCanvas()) return;
+        paintLayerRef.current = canvas.getObjects().find(object =>
+          (object as ArtCanvasObject).isPaintLayer,
+        ) as ArtPaintLayer | undefined ?? null;
 
         canvas.renderAll();
         const bounds = getCanvasContentBounds(canvas);
@@ -397,6 +665,7 @@ const ImageEditor: React.FC = () => {
       } catch (error) {
         if (!isCurrentCanvas()) return;
         console.error('Canvas restoration failed', error);
+        paintLayerRef.current = null;
         canvas.clear();
         canvas.backgroundColor = 'transparent';
         canvas.renderAll();
@@ -481,40 +750,20 @@ const ImageEditor: React.FC = () => {
     };
   }, []);
 
-  useEffect(() => {
-    const handleHistoryShortcut = (event: KeyboardEvent) => {
-      const target = event.target;
-      if (
-        target instanceof HTMLElement &&
-        (target.isContentEditable || target.closest('input, textarea, select'))
-      ) {
-        return;
-      }
-      if ((!event.ctrlKey && !event.metaKey) || event.altKey) return;
-
-      const key = event.key.toLowerCase();
-      if (key === 'z' && event.shiftKey && canRedo) {
-        event.preventDefault();
-        redo();
-      } else if (key === 'y' && canRedo) {
-        event.preventDefault();
-        redo();
-      } else if (key === 'z' && !event.shiftKey && canUndo) {
-        event.preventDefault();
-        undo();
-      }
-    };
-
-    window.addEventListener('keydown', handleHistoryShortcut);
-    return () => window.removeEventListener('keydown', handleHistoryShortcut);
-  }, [canRedo, canUndo, redo, undo]);
+  useEffect(() => registerEditorHistory({
+    canUndo: () => canUndo,
+    undo,
+    canRedo: () => canRedo,
+    redo,
+  }), [canRedo, canUndo, redo, undo]);
 
   // Update canvas tool state
   useEffect(() => {
     const c = fabricRef.current;
     if (!c) return;
 
-    c.skipTargetFind = activeTool !== ToolType.SELECT || isMaskMode;
+    c.skipTargetFind =
+      (activeTool !== ToolType.SELECT && activeTool !== ToolType.TEXT) || isMaskMode;
     if (isMaskMode) {
       c.isDrawingMode = true;
       if (c.freeDrawingBrush) {
@@ -760,7 +1009,7 @@ const ImageEditor: React.FC = () => {
                       disabled={!canUndo}
                       className="rounded p-1.5 text-studio-text hover:bg-studio-hover disabled:opacity-30 transition-all"
                       aria-label="Undo"
-                      title="Undo (Ctrl+Z)"
+                      title="Undo (Ctrl/Cmd+Z)"
                     >
                       <Undo2 size={15} />
                     </button>
@@ -770,7 +1019,7 @@ const ImageEditor: React.FC = () => {
                       disabled={!canRedo}
                       className="rounded p-1.5 text-studio-text hover:bg-studio-hover disabled:opacity-30 transition-all"
                       aria-label="Redo"
-                      title="Redo (Ctrl+Y)"
+                      title="Redo (Ctrl/Cmd+Y or Ctrl/Cmd+Shift+Z)"
                     >
                       <Redo2 size={15} />
                     </button>
@@ -873,10 +1122,6 @@ const ImageEditor: React.FC = () => {
                     activeTool={activeTool}
                     onToolSelect={setActiveTool}
                     toolShortcuts={toolShortcuts}
-                    onShortcutChange={(toolId, value) => {
-                      const error = updateShortcut(toolId, value);
-                      if (error) toast.error(error);
-                    }}
                   />
                 </div>
                 <div className="min-h-0 flex-1 overflow-hidden">

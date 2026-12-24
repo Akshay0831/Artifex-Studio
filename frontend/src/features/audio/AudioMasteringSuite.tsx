@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Crown, BarChart3 } from 'lucide-react';
+import { StudioNativeSelect } from '../../core/ui/Controls';
 
 interface MasteringPlugin {
   id: string;
@@ -240,8 +241,9 @@ const AudioMasteringSuite: React.FC = () => {
           Mastering Suite
         </h2>
         <div className="flex gap-2">
-          <select
-            className="px-3 py-1 bg-studio-panel border border-studio-border rounded text-sm"
+          <StudioNativeSelect
+            className="w-40 rounded px-2 py-1 text-xs"
+            title="Choose a mastering preset"
             onChange={(e) => applyMasteringPreset(e.target.value)}
           >
             <option>Custom</option>
@@ -249,7 +251,7 @@ const AudioMasteringSuite: React.FC = () => {
             <option>Streaming</option>
             <option>CD Quality</option>
             <option>Vinyl</option>
-          </select>
+          </StudioNativeSelect>
           <button
             onClick={handleMastering}
             disabled={isProcessing}
@@ -457,21 +459,21 @@ const AudioMasteringSuite: React.FC = () => {
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <label className="text-sm text-studio-text mb-1 block">Format</label>
-                <select className="w-full px-3 py-2 bg-studio-panel border border-studio-border rounded text-sm">
+                <StudioNativeSelect className="w-full rounded px-2 py-1 text-xs" title="Choose export format">
                   <option>WAV 24-bit/96kHz</option>
                   <option>WAV 16-bit/44.1kHz</option>
                   <option>FLAC 24-bit/96kHz</option>
                   <option>MP3 320kbps</option>
-                </select>
+                </StudioNativeSelect>
               </div>
               <div>
                 <label className="text-sm text-studio-text mb-1 block">Dither</label>
-                <select className="w-full px-3 py-2 bg-studio-panel border border-studio-border rounded text-sm">
+                <StudioNativeSelect className="w-full rounded px-2 py-1 text-xs" title="Choose dithering mode">
                   <option>None</option>
                   <option>TPDF</option>
                   <option>Noise Shaped</option>
                   <option>UV-22</option>
-                </select>
+                </StudioNativeSelect>
               </div>
             </div>
             <button className="mt-3 w-full px-4 py-2 bg-studio-accent text-black rounded font-medium hover:bg-studio-accent/80">

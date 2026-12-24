@@ -183,7 +183,7 @@ export const WaveformDisplay: React.FC<WaveformDisplayProps> = ({
           <button
             type="button"
             onClick={() => setZoom(z => Math.max(0.5, z - 0.25))}
-            className="p-1 rounded bg-black/40 border border-studio-border text-studio-text-dim hover:text-white"
+            className="rounded border border-studio-border bg-studio-panel-darker p-1 text-studio-text-dim hover:text-studio-text"
             title="Zoom Out"
           >
             <ZoomOut size={12} />
@@ -194,7 +194,7 @@ export const WaveformDisplay: React.FC<WaveformDisplayProps> = ({
           <button
             type="button"
             onClick={() => setZoom(z => Math.min(3, z + 0.25))}
-            className="p-1 rounded bg-black/40 border border-studio-border text-studio-text-dim hover:text-white"
+            className="rounded border border-studio-border bg-studio-panel-darker p-1 text-studio-text-dim hover:text-studio-text"
             title="Zoom In"
           >
             <ZoomIn size={12} />
@@ -203,7 +203,7 @@ export const WaveformDisplay: React.FC<WaveformDisplayProps> = ({
       </div>
 
       {/* Waveform Canvas Area */}
-      <div className="flex-1 relative overflow-x-auto custom-scrollbar bg-black/80">
+      <div className="relative flex-1 overflow-x-auto bg-studio-panel-darker custom-scrollbar">
         <canvas
           ref={canvasRef}
           width={800 * zoom}
@@ -212,7 +212,7 @@ export const WaveformDisplay: React.FC<WaveformDisplayProps> = ({
           className="cursor-crosshair w-full h-full block"
         />
         {!audioBuffer && (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/40 px-4 text-center text-xs text-studio-text-dim">
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-studio-panel/70 px-4 text-center text-xs text-studio-text-dim">
             Waveform preview unavailable: this MIDI pattern has not been rendered to audio.
           </div>
         )}

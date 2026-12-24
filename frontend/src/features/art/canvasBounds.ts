@@ -29,12 +29,18 @@ export const CANVAS_OBJECT_PROPERTIES = [
   'isMarquee',
   'isBackgroundFill',
   'isEraser',
+  'isPaintLayer',
 ];
 
 type EditorFabricObject = FabricObject & {
   isMask?: boolean;
   isMarquee?: boolean;
   isEraser?: boolean;
+  isPaintLayer?: boolean;
+};
+
+type GroupFabricObject = FabricObject & {
+  getObjects?: () => FabricObject[];
 };
 
 export function isCanvasBounds(value: unknown): value is CanvasBounds {
@@ -123,13 +129,33 @@ export function getObjectsBounds(objects: readonly FabricObject[]): CanvasBounds
       continue;
     }
 
-    const objectBounds = getObjectBounds(object);
-    if (!objectBounds) continue;
+    const paintLayerChildren = editorObject.isPaintLayer
+      ? (object as GroupFabricObject).getObjects?.()
+      : undefined;
+    const boundsObjects = paintLayerChildren
+      ? paintLayerChildren.filter(child => !(child as EditorFabricObject).isEraser)
+      : [object];
 
-    minLeft = Math.min(minLeft, objectBounds.left);
-    minTop = Math.min(minTop, objectBounds.top);
-    maxRight = Math.max(maxRight, objectBounds.left + objectBounds.width);
-    maxBottom = Math.max(maxBottom, objectBounds.top + objectBounds.height);
+    for (const boundsObject of boundsObjects) {
+      const boundsObjectEditor = boundsObject as EditorFabricObject;
+      if (
+        boundsObject.visible === false ||
+        boundsObject.excludeFromExport ||
+        boundsObjectEditor.isMask ||
+        boundsObjectEditor.isMarquee ||
+        boundsObjectEditor.isEraser
+      ) {
+        continue;
+      }
+
+      const objectBounds = getObjectBounds(boundsObject);
+      if (!objectBounds) continue;
+
+      minLeft = Math.min(minLeft, objectBounds.left);
+      minTop = Math.min(minTop, objectBounds.top);
+      maxRight = Math.max(maxRight, objectBounds.left + objectBounds.width);
+      maxBottom = Math.max(maxBottom, objectBounds.top + objectBounds.height);
+    }
   }
 
   if (!Number.isFinite(minLeft)) return null;

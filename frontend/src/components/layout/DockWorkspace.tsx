@@ -330,10 +330,11 @@ function isPanelDrag(event: React.DragEvent<HTMLElement>): boolean {
 function allowPanelDrop(event: React.DragEvent<HTMLElement>) {
   if (!isPanelDrag(event)) return
   event.preventDefault()
+  event.stopPropagation()
   event.dataTransfer.dropEffect = 'move'
   const panel = event.currentTarget.closest('.dock-panel')
   if (panel instanceof HTMLElement) {
-    const placement = getDropPlacement(event)
+    const placement = getDropPlacement(event, panel)
     panel.dataset.dropPlacement = `${placement.axis}-${placement.position}`
   }
 }
@@ -358,14 +359,14 @@ interface DockPanelProps {
 
 function getDropPlacement(
   event: React.DragEvent<HTMLElement>,
+  panel: HTMLElement,
 ): { axis: DockAxis; position: 'before' | 'after' } {
-  const bounds = event.currentTarget.getBoundingClientRect()
+  const bounds = panel.getBoundingClientRect()
   const x = (event.clientX - bounds.left) / Math.max(bounds.width, 1)
   const y = (event.clientY - bounds.top) / Math.max(bounds.height, 1)
   if (x < 0.18) return { axis: 'horizontal', position: 'before' }
   if (x > 0.82) return { axis: 'horizontal', position: 'after' }
-  if (y < 0.22) return { axis: 'vertical', position: 'before' }
-  return { axis: 'vertical', position: 'after' }
+  return { axis: 'vertical', position: y < 0.5 ? 'before' : 'after' }
 }
 
 function CollapsedPanelHeaderContent({
@@ -416,7 +417,8 @@ function DockPanel({
     if (!isPanelDrag(event)) return
     const panelElement = event.currentTarget.closest('.dock-panel')
     if (panelElement instanceof HTMLElement) delete panelElement.dataset.dropPlacement
-    const placement = getDropPlacement(event)
+    if (!(panelElement instanceof HTMLElement)) return
+    const placement = getDropPlacement(event, panelElement)
     onDrop(event, panel.id, placement.axis, placement.position)
   }
 
@@ -474,8 +476,6 @@ function DockPanel({
           const panelElement = event.currentTarget.closest('.dock-panel')
           if (panelElement instanceof HTMLElement) delete panelElement.dataset.dropPlacement
         }}
-        onDragOver={allowPanelDrop}
-        onDrop={handleDrop}
         className={`dock-panel-header flex min-w-0 shrink-0 items-center gap-2 border-b text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-studio-accent ${collapsed ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'} ${activeHeaderStyle} ${
           compactCollapsed
             ? 'dock-panel-header-rail h-full flex-col justify-start'

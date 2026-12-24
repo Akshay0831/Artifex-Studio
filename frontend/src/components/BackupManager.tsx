@@ -110,7 +110,7 @@ const BackupManager: React.FC = () => {
 
       const errorData = await response.json();
       return { success: false, error: errorData.error || 'Failed to create backup' };
-    } catch (error) {
+    } catch {
       return { success: false, error: 'Network error' };
     } finally {
       setIsCreating(false);

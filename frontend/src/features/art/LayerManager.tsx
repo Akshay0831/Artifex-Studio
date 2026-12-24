@@ -126,7 +126,9 @@ const LayerManager: React.FC<LayerManagerProps> = ({
   const updateLayersFromCanvas = useCallback(() => {
     if (!canvas) return;
     const canvasLayers: Layer[] = [];
-    const objects = canvas.getObjects();
+    const objects = canvas.getObjects().filter(object =>
+      !(object as fabric.FabricObject & { isTransient?: boolean }).isTransient,
+    );
     const activeObjects = canvas.getActiveObjects();
 
     objects.forEach((obj, index) => {

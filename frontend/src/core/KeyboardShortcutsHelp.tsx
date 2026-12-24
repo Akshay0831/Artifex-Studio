@@ -19,7 +19,7 @@ export function KeyboardShortcutsHelp() {
             <div className="space-y-1">
               {shortcuts.map((shortcut, index) => {
                 const modifierKeys = [
-                  shortcut.ctrl && 'Ctrl',
+                  shortcut.ctrl && 'Ctrl/Cmd',
                   shortcut.shift && 'Shift',
                   shortcut.alt && 'Alt',
                   shortcut.meta && 'Cmd'

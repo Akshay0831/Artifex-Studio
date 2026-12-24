@@ -126,7 +126,7 @@ const ConfigManager: React.FC = () => {
 
       const errorData = await response.json();
       return { success: false, error: errorData.error };
-    } catch (error) {
+    } catch {
       return { success: false, error: 'Network error' };
     }
   };
@@ -139,7 +139,7 @@ const ConfigManager: React.FC = () => {
       setHasChanges(false);
       setEditing(false);
       return { success: true };
-    } catch (error) {
+    } catch {
       return { success: false, error: 'Failed to save config' };
     } finally {
       setSaving(false);

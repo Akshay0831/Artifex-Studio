@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { StudioNativeSelect } from '../../core/ui/Controls';
 
 interface AudioEffect {
   id: string;
@@ -381,15 +382,16 @@ const AudioEffectsProcessor: React.FC = () => {
               <div className="flex justify-between items-center">
                 <h3 className="text-lg font-semibold text-studio-text">Multi-band EQ</h3>
                 <div className="flex gap-2">
-                  <select
-                    className="px-2 py-1 bg-studio-panel border border-studio-border rounded text-sm"
+                  <StudioNativeSelect
+                    className="w-40 rounded px-2 py-1 text-xs"
+                    title="Choose an EQ preset"
                     onChange={(e) => applyPreset(e.target.value)}
                   >
                     <option>Custom</option>
                     <option>Vocal</option>
                     <option>Bass</option>
                     <option>Mastering</option>
-                  </select>
+                  </StudioNativeSelect>
                   <button 
                     onClick={() => setEqBands(eqBands.map(band => ({ ...band, gain: 0, q: 1.0 })))}
                     className="px-2 py-1 bg-studio-hover rounded text-sm text-studio-text"

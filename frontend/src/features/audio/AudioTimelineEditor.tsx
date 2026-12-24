@@ -10,6 +10,7 @@ import {
   ChevronDown,
   ChevronUp
 } from 'lucide-react';
+import { StudioNativeSelect } from '../../core/ui/Controls';
 
 interface AudioClip {
   id: string;
@@ -347,19 +348,20 @@ const AudioTimelineEditor: React.FC = () => {
           
           <div className="flex items-center gap-2">
             <label className="text-sm text-studio-text">Time:</label>
-            <select
+            <StudioNativeSelect
               value={`${timeSignature.numerator}/${timeSignature.denominator}`}
               onChange={(e) => {
                 const [num, den] = e.target.value.split('/').map(Number);
                 setTimeSignature({ numerator: num, denominator: den });
               }}
-              className="px-2 py-1 bg-studio-panel border border-studio-border rounded text-sm text-studio-text"
+              className="w-20 rounded px-2 py-1 text-xs"
+              title="Set the time signature"
             >
               <option>4/4</option>
               <option>3/4</option>
               <option>6/8</option>
               <option>7/8</option>
-            </select>
+            </StudioNativeSelect>
           </div>
         </div>
       </div>

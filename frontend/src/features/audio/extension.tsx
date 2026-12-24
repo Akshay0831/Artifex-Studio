@@ -2,7 +2,7 @@ import { Music } from 'lucide-react'
 import type { StudioExtension } from '../../core/extensions/registry'
 import { AudioControls } from './AudioControls'
 import AudioMixer from './AudioMixer'
-import { DEFAULT_AUDIO_LAYERS, DEFAULT_SONG_ZONES } from './types'
+import { DEFAULT_AUDIO_LAYERS, DEFAULT_MASTER_FX_CHAIN, DEFAULT_SONG_ZONES } from './types'
 import en from './locales/en.json'
 import es from './locales/es.json'
 import fr from './locales/fr.json'
@@ -28,7 +28,7 @@ export const audioExtension: StudioExtension = {
     scale: 'Major',
     mood: 'Neutral',
     composer: 'standard',
-    effects: { eq: true, reverb: false, delay: false, compression: true },
+    masterFx: DEFAULT_MASTER_FX_CHAIN,
     layers: DEFAULT_AUDIO_LAYERS,
     zones: DEFAULT_SONG_ZONES,
   },

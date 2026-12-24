@@ -18,16 +18,29 @@ Artifex Studio is a local-first creative studio with a React/TypeScript frontend
 - **Project metadata**: Create projects and edit their names, descriptions, and tags in either editor sidebar
 - **Portable projects**: Export/import bundles containing project metadata, original reference assets, and per-project Yjs editor state
 - **Local references**: Image/audio references can be uploaded, previewed, and reused from the Art and Audio sidebars
-- **Local text models**: Discover installed Ollama or LM Studio models, configure a loopback endpoint and temperature, and use the selected model for Art prompt refinement
+- **Local text models**: Discover installed Ollama or LM Studio models, configure a loopback endpoint and temperature, and use the selected model for Art prompt refinement and range-scoped MIDI edits
 - **Adaptive workspace**: Panels can be dragged to reorder, stack, or split horizontally/vertically; each panel stays independently visible, and split sizes and collapsed state persist
 - **Local MIDI templates**: Deterministic, editable MIDI patterns are available; they are not AI-generated, reference-conditioned, or rendered audio
+- **Audio timeline**: An FL Studio-style arranger supports draggable/resizable song sections, drag-painted and movable piano/drum notes, synchronized velocity editing, scoped MIDI changes, and undo/redo
+
+## Screenshots
+
+These screenshots show original sample content in the local **Artifex Studio — Sample Showcase** project. The Audio Mixer image shows editable MIDI, not rendered audio.
+
+**Art Studio — layered geometric landscape**
+
+![Art Studio editing an original geometric landscape in the Sample Showcase project](screenshots/sample-art-editor.png)
+
+**Audio Mixer — arranger and editable drum pattern**
+
+![Audio Mixer showing a MIDI drum pattern in the Sample Showcase project](screenshots/sample-audio-arrangement.png)
 
 ## Workspace appearance and layout
 - Theme, accent, spacing, density, corner radius, and motion preferences are configurable and persist locally.
 - Studio panels form a saved, resizable split tree with no fixed dock count or tab groups. Drag a panel onto another to stack it vertically, or use an edge to split; Art has an independent Canvas/Layers/Tool Options workspace.
 - Proposals and project history appear in the History & Activity dock when populated. Reduced-motion preferences are respected.
 - Audio tools provide deterministic, editable MIDI templates and rule-based chords; audio rendering and composition are not available.
-- Ollama and LM Studio profiles support text inference for Art prompt refinement, not image/audio generation or reference analysis.
+- Ollama and LM Studio profiles support text inference for Art prompt refinement and selected-track/section/range MIDI edits, not image/audio generation or reference analysis.
 - The frontend uses same-origin HTTP and WebSocket requests by default. Image/audio generation requires a connected backend WebSocket.
 
 > **Capability status:** Project sharing/authorization, reference-conditioned image generation, audio-reference analysis/MIDI extraction, and training are not implemented. Audio composition currently returns an explicit unavailable error; no placeholder output is reported as generated audio.
@@ -70,7 +83,7 @@ The Linux alpha bundle uses CPU-only PyTorch to stay below GitHub's per-file rel
 ### Alpha limitations
 - Audio composition currently returns an explicit unavailable error; no production music-generation backend is configured.
 - Audio-reference analysis, MIDI transcription, reference-conditioned image/audio generation, multi-user sharing/authorization, and training are not implemented.
-- Local model support is limited to Ollama/LM Studio text inference for Art prompt refinement; local image generation and text-to-audio composition are not implemented.
+- Local model support is limited to Ollama/LM Studio text inference for Art prompt refinement and scoped MIDI edits; local image generation and text-to-audio composition are not implemented.
 - Scene-context extraction is also unavailable; the UI reports that state rather than returning sample metadata.
 - Generation requests fail visibly when the WebSocket backend is disconnected. In-flight generation cannot currently be cancelled; the UI warns that server work may continue.
 - API and local-model profiles are currently held in backend memory and are cleared when the backend restarts; profile persistence is not implemented.
@@ -127,6 +140,7 @@ Push-Location backend
 ..\.venv\Scripts\python.exe -m pytest tests
 Pop-Location
 npm --prefix frontend ci
+npm --prefix frontend test
 npm --prefix frontend run build
 ```
 
@@ -134,6 +148,7 @@ npm --prefix frontend run build
 # macOS/Linux
 (cd backend && ../.venv/bin/python -m compileall -q . && ../.venv/bin/python -m pytest tests)
 npm --prefix frontend ci
+npm --prefix frontend test
 npm --prefix frontend run build
 ```
 
