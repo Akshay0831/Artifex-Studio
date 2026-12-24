@@ -114,3 +114,37 @@ def test_release_asset_size_must_be_below_github_limit():
     validate_size(limit - 1)
     with pytest.raises(ValueError, match="smaller than"):
         validate_size(limit)
+
+
+def test_release_build_collects_kernels_dependency_data(tmp_path, monkeypatch):
+    frontend_dist = tmp_path / "frontend" / "dist"
+    frontend_dist.mkdir(parents=True)
+    (frontend_dist / "index.html").write_text("<html></html>", encoding="utf-8")
+
+    dist = tmp_path / "dist"
+    app_dir = dist / "ArtifexStudio"
+    release_globals = RELEASE_BUILD["build_release"].__globals__
+    monkeypatch.setitem(release_globals, "ROOT", tmp_path)
+    monkeypatch.setitem(release_globals, "DIST", dist)
+    monkeypatch.setitem(release_globals, "APP_DIR", app_dir)
+    monkeypatch.setitem(release_globals, "_smoke_test", lambda *_args: None)
+
+    def fake_pyinstaller(command, **_kwargs):
+        collect_data = command.index("--collect-data")
+        assert command[collect_data : collect_data + 2] == [
+            "--collect-data",
+            "kernels",
+        ]
+        app_dir.mkdir(parents=True)
+        executable = (
+            "ArtifexStudio.exe"
+            if release_globals["platform"].system() == "Windows"
+            else "ArtifexStudio"
+        )
+        (app_dir / executable).write_bytes(b"test")
+
+    monkeypatch.setattr(release_globals["subprocess"], "run", fake_pyinstaller)
+
+    archive = release_globals["build_release"]("0.1.0-alpha.13", timeout=1)
+
+    assert archive.is_file()
