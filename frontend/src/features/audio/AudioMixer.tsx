@@ -43,17 +43,19 @@ import {
   MUSICAL_SCALES,
   INSTRUMENT_OPTIONS,
   getDefaultStringTuning,
-  getAudioAutomationBaseValue,
+  applyAudioAutomationRange,
   midiToPitch,
   pitchToMidi,
-  normalizeAutomationValue,
   type InstrumentType,
   normalizeAudioEffectsChain,
   normalizeAudioState,
   normalizeMidiNotes
 } from './types';
 import { useTranslation } from 'react-i18next';
-import { registerEditorHistory } from '../../core/KeyboardShortcuts';
+import {
+  isKeyboardInteractiveTarget,
+  registerEditorHistory,
+} from '../../core/KeyboardShortcuts';
 import { downloadAudioFile, encodeWav, renderTrackZoneAudio } from './audioExport';
 
 import AudioLayersManager from './AudioLayersManager';
@@ -218,13 +220,13 @@ const AudioMixer: React.FC = () => {
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
       if (
-        e.target instanceof HTMLElement &&
-        (e.target.isContentEditable || e.target.closest('input, textarea, select, [contenteditable="true"]'))
+        e.code !== 'Space' ||
+        e.defaultPrevented ||
+        e.isComposing ||
+        isKeyboardInteractiveTarget(e.target)
       ) return;
-      if (e.code === 'Space') {
-        e.preventDefault();
-        togglePlay(layers, zones, activeZoneId);
-      }
+      e.preventDefault();
+      if (!e.repeat) togglePlay(layers, zones, activeZoneId);
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
@@ -362,45 +364,16 @@ const AudioMixer: React.FC = () => {
   }, [activeZone.id, activeZoneStepCount]);
 
   const handleCreateAutomation = () => {
-    const startStep = Math.max(0, Math.min(selectionRange.startStep, activeZone.lengthSteps - 1));
-    const endStep = Math.max(startStep, Math.min(selectionRange.endStep, activeZone.lengthSteps - 1));
-    const rangeLength = endStep - startStep + 1;
     const targetLayers = new Set(selectedLayerIds);
     const nextLayers = layers.map(layer => {
       if (!targetLayers.has(layer.id)) return layer;
-      const baseValue = getAudioAutomationBaseValue(layer, automationTarget);
-      const nextPoints = rangeLength === 1
-        ? [{ step: startStep, value: normalizeAutomationValue(automationTarget, automationValue) }, { step: endStep + 1, value: baseValue }]
-        : rangeLength === 2
-          ? [{ step: startStep, value: normalizeAutomationValue(automationTarget, automationValue) }, { step: endStep, value: baseValue }]
-          : [
-              { step: startStep, value: baseValue },
-              { step: startStep + 1, value: normalizeAutomationValue(automationTarget, automationValue) },
-              { step: endStep - 1, value: normalizeAutomationValue(automationTarget, automationValue) },
-              { step: endStep, value: baseValue },
-            ];
-      const lanes = [...(layer.automation ?? [])];
-      const laneIndex = lanes.findIndex(lane =>
-        lane.zoneId === activeZone.id && lane.target === automationTarget,
+      return applyAudioAutomationRange(
+        layer,
+        activeZone,
+        automationTarget,
+        selectionRange,
+        automationValue,
       );
-      const existingLane = laneIndex >= 0 ? lanes[laneIndex] : null;
-      const pointByStep = new Map<number, number>();
-      existingLane?.points
-        .filter(point => point.step < startStep || point.step > endStep)
-        .forEach(point => pointByStep.set(point.step, point.value));
-      nextPoints.forEach(point => pointByStep.set(point.step, point.value));
-      const points = [...pointByStep.entries()]
-        .sort(([left], [right]) => left - right)
-        .map(([step, value]) => ({ step, value }));
-      const nextLane = {
-        id: existingLane?.id ?? `automation-${activeZone.id}-${automationTarget}`,
-        zoneId: activeZone.id,
-        target: automationTarget,
-        points,
-      };
-      if (laneIndex >= 0) lanes[laneIndex] = nextLane;
-      else lanes.push(nextLane);
-      return { ...layer, automation: lanes };
     });
     setLayers(nextLayers);
     setRenderedAudio(null);

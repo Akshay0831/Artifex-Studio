@@ -1,7 +1,7 @@
 import re
 from typing import Dict, List, Literal, Optional
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 
 class PaletteSourceReference(BaseModel):
@@ -48,6 +48,52 @@ class ImagePaletteSettings(BaseModel):
         elif self.colors or self.max_colors is not None:
             raise ValueError("Palette options require an active palette mode")
         return self
+
+
+class ResolvedProfileDimensionsV1(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    width: int = Field(ge=64, le=2048)
+    height: int = Field(ge=64, le=2048)
+
+    @model_validator(mode="after")
+    def validate_grid(self):
+        if self.width % 8 != 0 or self.height % 8 != 0:
+            raise ValueError("Resolved dimensions must be divisible by 8")
+        return self
+
+
+class ResolvedProfileV1(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schemaVersion: Literal[1]
+    styleProfileId: str = Field(min_length=1, max_length=128)
+    rigRecipeId: Optional[str] = Field(default=None, max_length=128)
+    variantSetId: Optional[str] = Field(default=None, max_length=128)
+    channelProfileId: Optional[str] = Field(default=None, max_length=128)
+    paletteId: Optional[str] = Field(default=None, max_length=128)
+    providerRecipeId: str = Field(min_length=1, max_length=128)
+    seed: int = Field(ge=0)
+    providerId: str = Field(min_length=1, max_length=128)
+    capabilityId: str = Field(min_length=1, max_length=128)
+    dimensions: ResolvedProfileDimensionsV1
+    postprocessVersion: str = Field(min_length=1, max_length=128)
+    credentialsIncluded: Literal[False]
+
+
+def validate_resolved_profile_config(generation_config: Dict[str, object]) -> None:
+    if "resolved_profile" not in generation_config:
+        return
+    try:
+        profile = ResolvedProfileV1.model_validate(generation_config["resolved_profile"])
+    except ValidationError as error:
+        first_error = error.errors()[0]
+        field = ".".join(str(part) for part in first_error["loc"])
+        raise ValueError(
+            f"resolved_profile.{field}: {first_error['msg']}"
+        ) from error
+    generation_config["resolved_profile"] = profile.model_dump(by_alias=True)
+
 
 class GenerateImageRequest(BaseModel):
     prompt: str = Field(..., min_length=1, max_length=1000)

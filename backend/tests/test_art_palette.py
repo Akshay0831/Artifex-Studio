@@ -37,6 +37,35 @@ def test_inpaint_route_returns_not_implemented():
     assert "Image inpainting is not implemented" not in response.text
 
 
+def test_generate_route_rejects_credentials_in_resolved_profile():
+    response = client.post(
+        "/api/art/generate",
+        json={
+            "prompt": "test",
+            "seed": 42,
+            "config": {
+                "resolved_profile": {
+                    "schemaVersion": 1,
+                    "styleProfileId": "style.test",
+                    "rigRecipeId": None,
+                    "variantSetId": None,
+                    "channelProfileId": None,
+                    "paletteId": None,
+                    "providerRecipeId": "recipe.test",
+                    "seed": 42,
+                    "providerId": "diffusers",
+                    "capabilityId": "image_generation",
+                    "dimensions": {"width": 512, "height": 512},
+                    "postprocessVersion": "exact-slot-palette.v1",
+                    "credentialsIncluded": True,
+                },
+            },
+        },
+    )
+
+    assert response.status_code == 422
+
+
 def test_art_route_validates_and_forwards_palette_options(monkeypatch):
     received = {}
 

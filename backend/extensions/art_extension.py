@@ -2,6 +2,7 @@ import logging
 from typing import Dict, Any
 from fastapi import WebSocket
 from art_service import art_service
+from models.request_schemas import validate_resolved_profile_config
 
 logger = logging.getLogger("studio.backend.extensions.art")
 
@@ -17,6 +18,9 @@ async def handle_generate_image(websocket: WebSocket, message_payload: Dict[str,
     variation_count = message_payload.get("num_variations", 1)
     base_seed = message_payload.get("seed", 42)
     gen_config = message_payload.get("config", {})
+    if not isinstance(gen_config, dict):
+        raise ValueError("config must be an object")
+    validate_resolved_profile_config(gen_config)
     target_worktree = message_payload.get("worktree", "main")
     seeds = [base_seed + i for i in range(variation_count)]
     

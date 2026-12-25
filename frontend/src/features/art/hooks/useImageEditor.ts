@@ -1,5 +1,6 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { Canvas } from 'fabric';
+import { toast } from 'react-hot-toast';
 import { CANVAS_OBJECT_PROPERTIES } from '../canvasBounds';
 
 export const useActiveImageTool = (yImage: any) => {
@@ -36,16 +37,31 @@ export const useImageEditor = (yImage: any) => {
   const historyStackRef = useRef<string[]>([]);
   const historyIndexRef = useRef<number>(-1);
   const isApplyingHistoryRef = useRef<boolean>(false);
+  const historyRevisionRef = useRef(0);
+  const canvasRestoreQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
 
+  const enqueueCanvasRestore = useCallback((restore: () => Promise<void>) => {
+    const operation = canvasRestoreQueueRef.current.then(restore, restore);
+    canvasRestoreQueueRef.current = operation.then(
+      () => undefined,
+      () => undefined,
+    );
+    return operation;
+  }, []);
+
   const updateUndoRedoState = useCallback(() => {
-    setCanUndo(historyIndexRef.current > 0);
-    setCanRedo(historyIndexRef.current < historyStackRef.current.length - 1);
+    setCanUndo(!isApplyingHistoryRef.current && historyIndexRef.current > 0);
+    setCanRedo(
+      !isApplyingHistoryRef.current &&
+      historyIndexRef.current < historyStackRef.current.length - 1,
+    );
   }, []);
 
   const resetHistory = useCallback(() => {
+    historyRevisionRef.current += 1;
     historyStackRef.current = [];
     historyIndexRef.current = -1;
     updateUndoRedoState();
@@ -82,50 +98,80 @@ export const useImageEditor = (yImage: any) => {
     }
   }, [yImage]);
 
-  const undo = useCallback(() => {
+  const restoreSnapshot = useCallback((
+    targetIndex: number,
+    action: 'undo' | 'redo',
+  ) => {
     const canvas = fabricRef.current;
-    if (!canvas || historyIndexRef.current <= 0) return;
+    if (
+      !canvas ||
+      isApplyingHistoryRef.current ||
+      targetIndex < 0 ||
+      targetIndex >= historyStackRef.current.length
+    ) return;
+
+    const revision = historyRevisionRef.current;
+    const targetSnapshot = historyStackRef.current[targetIndex];
+    const currentSnapshot = historyStackRef.current[historyIndexRef.current];
+    try {
+      JSON.parse(targetSnapshot);
+      JSON.parse(currentSnapshot);
+    } catch (error) {
+      console.error(`Invalid canvas ${action} snapshot`, error);
+      toast.error('Canvas history is invalid; the current canvas was not changed.');
+      return;
+    }
 
     isApplyingHistoryRef.current = true;
-    historyIndexRef.current -= 1;
-    const snapshotJson = historyStackRef.current[historyIndexRef.current];
+    updateUndoRedoState();
 
-    try {
-      canvas.loadFromJSON(JSON.parse(snapshotJson)).then(() => {
-        canvas.renderAll();
-        syncCanvasToYjs();
+    const isCurrentRestore = () =>
+      historyRevisionRef.current === revision &&
+      fabricRef.current === canvas;
+    void enqueueCanvasRestore(async () => {
+      try {
+        if (!isCurrentRestore()) return;
+        try {
+          await canvas.loadFromJSON(targetSnapshot);
+          if (!isCurrentRestore()) return;
+          canvas.renderAll();
+          syncCanvasToYjs();
+          historyIndexRef.current = targetIndex;
+        } catch (error) {
+          if (isCurrentRestore()) {
+            try {
+              await canvas.loadFromJSON(currentSnapshot);
+              if (isCurrentRestore()) canvas.renderAll();
+            } catch (rollbackError) {
+              console.error('Canvas history rollback failed', rollbackError);
+            }
+          }
+          throw error;
+        }
+      } catch (error) {
+        if (isCurrentRestore()) {
+          console.error(`Error restoring ${action} snapshot`, error);
+          toast.error('Canvas history restore failed. Reload the project if the canvas looks incorrect.');
+        }
+      } finally {
         isApplyingHistoryRef.current = false;
         updateUndoRedoState();
-      });
-    } catch (e) {
-      isApplyingHistoryRef.current = false;
-      console.error('Error restoring undo snapshot', e);
-    }
-  }, [syncCanvasToYjs, updateUndoRedoState]);
+      }
+    });
+  }, [enqueueCanvasRestore, syncCanvasToYjs, updateUndoRedoState]);
+
+  const undo = useCallback(() => {
+    restoreSnapshot(historyIndexRef.current - 1, 'undo');
+  }, [restoreSnapshot]);
 
   const redo = useCallback(() => {
-    const canvas = fabricRef.current;
-    if (!canvas || historyIndexRef.current >= historyStackRef.current.length - 1) return;
-
-    isApplyingHistoryRef.current = true;
-    historyIndexRef.current += 1;
-    const snapshotJson = historyStackRef.current[historyIndexRef.current];
-
-    try {
-      canvas.loadFromJSON(JSON.parse(snapshotJson)).then(() => {
-        canvas.renderAll();
-        syncCanvasToYjs();
-        isApplyingHistoryRef.current = false;
-        updateUndoRedoState();
-      });
-    } catch (e) {
-      isApplyingHistoryRef.current = false;
-      console.error('Error restoring redo snapshot', e);
-    }
-  }, [syncCanvasToYjs, updateUndoRedoState]);
+    restoreSnapshot(historyIndexRef.current + 1, 'redo');
+  }, [restoreSnapshot]);
 
   return {
     fabricRef,
+    isApplyingHistoryRef,
+    enqueueCanvasRestore,
     activeTool,
     setActiveTool,
     syncCanvasToYjs,

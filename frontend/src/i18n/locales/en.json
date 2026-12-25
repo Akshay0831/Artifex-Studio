@@ -83,6 +83,7 @@
     "finish": "Finish",
     "loading": "Loading...",
     "saving": "Saving...",
+    "workspaceLayoutSaveFailed": "Workspace layout could not be saved. Changes will not survive a reload.",
     "generating": "Generating...",
     "exporting": "Exporting...",
     "uploaded": "Uploaded successfully",

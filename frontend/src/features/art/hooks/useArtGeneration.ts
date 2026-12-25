@@ -2,10 +2,23 @@ import { useState, useCallback, useEffect } from 'react';
 import { useStudioStore } from '../../../core/useStudioStore';
 import type { ImagePaletteSettings } from '../../../types/api';
 import { ApiErrorHandler } from '../../../utils/apiErrorHandler';
+import { projectsApi } from '../../../services/api';
+import {
+  getProviderGenerationCapabilities,
+  resolveRunProfile,
+  snapshotFromAssetPipelineState,
+} from '../../../core/profileResolution';
 import { type CanvasBounds, isCanvasBounds } from '../canvasBounds';
 
 export const useArtGeneration = () => {
-  const { sendMessage, lastMessage, yPrompt, featureMaps } = useStudioStore();
+  const {
+    sendMessage,
+    lastMessage,
+    yPrompt,
+    yProjectConfig,
+    featureMaps,
+    activeProjectId,
+  } = useStudioStore();
   const yImage = featureMaps.image;
   const [isGenerating, setIsGenerating] = useState(false);
   const [variations, setVariations] = useState<string[]>([]);
@@ -18,6 +31,7 @@ export const useArtGeneration = () => {
   const [progress, setProgress] = useState(0);
   const [generationError, setGenerationError] = useState<string | null>(null);
   const [generationBounds, setGenerationBounds] = useState<CanvasBounds | null>(null);
+  const providerCapabilities = getProviderGenerationCapabilities(providerId);
 
   useEffect(() => {
     if (!yImage) {
@@ -102,21 +116,82 @@ export const useArtGeneration = () => {
       config.size = `${generationBounds.width}x${generationBounds.height}`;
     }
 
-    try {
-      sendMessage({
-        type: 'generate_image',
-        prompt,
-        seed,
-        num_variations: count,
-        config,
-        worktree
-      });
-    } catch (error) {
-      setIsGenerating(false);
-      setProgress(0);
-      setGenerationError(ApiErrorHandler.handleError(error));
-    }
-  }, [sendMessage, model, yPrompt, generationBounds]);
+    void (async () => {
+      try {
+        let assetSnapshot: unknown = null;
+        if (activeProjectId) {
+          try {
+            assetSnapshot = await projectsApi.getAssetPipelineState(activeProjectId);
+          } catch (error) {
+            setIsGenerating(false);
+            setProgress(0);
+            setGenerationError(`Could not resolve the project asset profile: ${ApiErrorHandler.handleError(error)}`);
+            return;
+          }
+        }
+
+        if (assetSnapshot) {
+          const snapshot = snapshotFromAssetPipelineState(assetSnapshot);
+          if (snapshot.providerRecipeIds.length > 0) {
+            const providerRecipeId = typeof yPrompt?.get('provider_recipe_id') === 'string'
+              ? yPrompt.get('provider_recipe_id') as string
+              : snapshot.providerRecipeIds[0];
+            const result = resolveRunProfile({
+              applicationStylePreset: yProjectConfig?.get('stylePreset'),
+              assetSnapshot: snapshot,
+              providerRecipeId,
+              seed,
+              providerId: providerId ?? snapshot.providerId,
+              capabilityId: snapshot.capabilityId,
+              width: generationBounds?.width ?? (typeof yPrompt?.get('width') === 'number' ? yPrompt.get('width') : 512),
+              height: generationBounds?.height ?? (typeof yPrompt?.get('height') === 'number' ? yPrompt.get('height') : 512),
+              postprocessVersion: typeof yPrompt?.get('postprocess_version') === 'string'
+                ? yPrompt.get('postprocess_version')
+                : 'exact-slot-palette.v1',
+            });
+
+            if (!result.ok) {
+              setIsGenerating(false);
+              setProgress(0);
+              setGenerationError(
+                `Resolved profile rejected: ${Object.entries(result.fieldErrors)
+                  .map(([field, message]) => `${field}: ${message}`)
+                  .join(' ')}`,
+              );
+              return;
+            }
+
+            config.resolved_profile = result.resolved;
+            config.provider_id = result.resolved.providerId;
+            config.width = result.resolved.dimensions.width;
+            config.height = result.resolved.dimensions.height;
+            config.size = `${config.width}x${config.height}`;
+          }
+        }
+
+        sendMessage({
+          type: 'generate_image',
+          prompt,
+          seed,
+          num_variations: count,
+          config,
+          worktree
+        });
+      } catch (error) {
+        setIsGenerating(false);
+        setProgress(0);
+        setGenerationError(ApiErrorHandler.handleError(error));
+      }
+    })();
+  }, [
+    sendMessage,
+    model,
+    yPrompt,
+    yProjectConfig,
+    generationBounds,
+    activeProjectId,
+    providerId,
+  ]);
 
   // Update variations and progress when chunks or complete results arrive
   useEffect(() => {
@@ -179,5 +254,6 @@ export const useArtGeneration = () => {
     model,
     providerId,
     generationBounds,
+    providerCapabilities,
   };
 };

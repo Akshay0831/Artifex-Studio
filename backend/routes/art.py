@@ -1,17 +1,31 @@
 import logging
 
 from fastapi import APIRouter, HTTPException
-from models.request_schemas import GenerateImageRequest, InpaintImageRequest
+from models.request_schemas import (
+    GenerateImageRequest,
+    InpaintImageRequest,
+    validate_resolved_profile_config,
+)
 from models.response_schemas import ImageResponse
 from art_service import ImageInpaintingUnavailableError, art_service
 
 router = APIRouter(prefix="/art", tags=["art"])
 logger = logging.getLogger("studio.backend.routes.art")
 
+def _validate_resolved_profile(generation_config: dict) -> None:
+    try:
+        validate_resolved_profile_config(generation_config)
+    except ValueError as error:
+        raise HTTPException(
+            status_code=422,
+            detail=str(error),
+        ) from error
+
 @router.post("/generate", response_model=ImageResponse)
 async def generate_image(request: GenerateImageRequest):
     try:
         generation_config = dict(request.config)
+        _validate_resolved_profile(generation_config)
         if "palette" in generation_config:
             raise HTTPException(
                 status_code=422,

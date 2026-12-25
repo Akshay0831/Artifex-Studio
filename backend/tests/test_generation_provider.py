@@ -24,6 +24,20 @@ def test_registry_rejects_duplicate_provider_ids():
         registry.register(provider)
 
 
+def test_registry_rejects_unsupported_mask_capability():
+    registry = GenerationProviderRegistry()
+    registry.register(DiffusersImageProvider(
+        generate_callback=lambda request: _completed_diffusers(request)
+    ))
+
+    assert "image_generation" in registry.list_capabilities("diffusers")
+    assert "image_selection" not in registry.list_capabilities("diffusers")
+    with pytest.raises(GenerationProviderError) as error:
+        registry.require_capability("diffusers", "image_selection")
+
+    assert error.value.code == "unsupported_provider_capability"
+
+
 async def _completed_diffusers(request):
     return GenerationProviderResult(
         status="completed",

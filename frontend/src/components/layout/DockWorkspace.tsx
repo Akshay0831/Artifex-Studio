@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { GripVertical, RotateCcw } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
+import { toast } from 'react-hot-toast'
 import './DockWorkspace.css'
 
 export type DockAxis = 'horizontal' | 'vertical'
@@ -317,6 +319,14 @@ function updateSplitRatio(node: DockTreeNode | null, splitId: string, ratio: num
   }
 }
 
+function getSplitUsableExtent(container: HTMLElement, divider: HTMLElement, axis: DockAxis) {
+  const containerBounds = container.getBoundingClientRect()
+  const dividerBounds = divider.getBoundingClientRect()
+  return axis === 'horizontal'
+    ? containerBounds.width - dividerBounds.width
+    : containerBounds.height - dividerBounds.height
+}
+
 function isSubtreeCollapsed(node: DockTreeNode, collapsedPanelIds: ReadonlySet<string>): boolean {
   if (node.kind === 'panel') return collapsedPanelIds.has(node.panelId)
   return isSubtreeCollapsed(node.first, collapsedPanelIds) &&
@@ -534,9 +544,11 @@ export function DockWorkspace({
   defaultLayout,
   storageKey = DEFAULT_STORAGE_KEY,
 }: DockWorkspaceProps) {
+  const { t } = useTranslation()
   const workspaceId = React.useId().replace(/:/g, '')
   const resizeCleanup = useRef<(() => void) | null>(null)
   const panelAttentionKeys = useRef(new Map<string, string | number>())
+  const hasReportedPersistenceError = useRef(false)
   const panelListRef = useRef(panels)
   panelListRef.current = panels
   const panelIdsKey = JSON.stringify(panels.map(panel => panel.id))
@@ -590,10 +602,15 @@ export function DockWorkspace({
   useEffect(() => {
     try {
       localStorage.setItem(storageKey, JSON.stringify(layout))
-    } catch {
-      // Dock changes remain available for the current session.
+      hasReportedPersistenceError.current = false
+    } catch (error) {
+      console.error('Failed to persist dock layout', error)
+      if (!hasReportedPersistenceError.current) {
+        toast.error(t('messages.workspaceLayoutSaveFailed'))
+        hasReportedPersistenceError.current = true
+      }
     }
-  }, [layout, storageKey])
+  }, [layout, storageKey, t])
 
   useEffect(() => () => resizeCleanup.current?.(), [])
 
@@ -655,8 +672,7 @@ export function DockWorkspace({
     resizeCleanup.current?.()
     const container = event.currentTarget.parentElement
     if (!container) return
-    const bounds = container.getBoundingClientRect()
-    const extent = split.axis === 'horizontal' ? bounds.width : bounds.height
+    const extent = getSplitUsableExtent(container, event.currentTarget, split.axis)
     if (extent <= SPLIT_MIN_SIZE * 2) return
     const startCoordinate = split.axis === 'horizontal' ? event.clientX : event.clientY
     const startRatio = split.ratio
@@ -687,8 +703,11 @@ export function DockWorkspace({
     splitId: string,
     currentRatio: number,
     direction: -1 | 1,
+    extent: number,
   ) => {
-    const ratio = Math.max(0.05, Math.min(0.95, currentRatio + direction * 0.02))
+    if (extent <= SPLIT_MIN_SIZE * 2) return
+    const minRatio = Math.min(0.45, SPLIT_MIN_SIZE / extent)
+    const ratio = Math.max(minRatio, Math.min(1 - minRatio, currentRatio + direction * 0.02))
     setLayout(current => ({
       ...current,
       root: updateSplitRatio(current.root, splitId, ratio),
@@ -776,7 +795,10 @@ export function DockWorkspace({
             const positiveKey = horizontal ? 'ArrowRight' : 'ArrowDown'
             if (event.key === negativeKey || event.key === positiveKey) {
               event.preventDefault()
-              adjustSplit(node.id, node.ratio, event.key === negativeKey ? -1 : 1)
+              const container = event.currentTarget.parentElement
+              if (!container) return
+              const extent = getSplitUsableExtent(container, event.currentTarget, node.axis)
+              adjustSplit(node.id, node.ratio, event.key === negativeKey ? -1 : 1, extent)
             }
           }}
           onDragOver={allowPanelDrop}

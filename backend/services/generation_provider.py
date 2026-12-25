@@ -506,6 +506,21 @@ class GenerationProviderRegistry:
             )
         return provider
 
+    def require_capability(
+        self,
+        provider_id: str,
+        capability_id: str,
+    ) -> None:
+        provider = self.get(provider_id)
+        if capability_id not in provider.capabilities:
+            raise GenerationProviderError(
+                "unsupported_provider_capability",
+                f"Generation provider '{provider_id}' does not support '{capability_id}'",
+            )
+
+    def list_capabilities(self, provider_id: str) -> frozenset[str]:
+        return self.get(provider_id).capabilities
+
     async def generate(
         self,
         provider_id: str,

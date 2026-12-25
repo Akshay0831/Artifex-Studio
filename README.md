@@ -5,15 +5,15 @@ Artifex Studio is a local-first creative studio with a React/TypeScript frontend
 ## Key Capabilities & Features
 - **Image editing and palettes**: Canvas/layer editing, generation controls, fixed palettes, color limits, dithering, alpha preservation, and extracted output palettes. A selected local reference can supply a palette without sending its image to a model.
 - **Projects and references**: Edit project names, descriptions, and tags; upload, preview, and reuse local image/audio references; import/export bundles with project metadata, original reference assets, and per-project Yjs editor state.
-- **Audio editing**: A multi-track arranger supports draggable song sections, piano/drum MIDI, synchronized velocity editing, scoped changes, effects, undo/redo, and MIDI export. Audio composition/rendering is unavailable.
+- **Audio editing**: A multi-track arranger supports draggable song sections, piano/drum MIDI, synchronized velocity editing, scoped changes, effects, undo/redo, and MIDI export. It can preview and render one selected track/zone offline to WAV with supported effects and automation; full-song/master-effect rendering and provider-generated audio composition are unavailable.
 - **Model and provider integration**: Optional cloud profiles; Ollama/LM Studio text models can refine Art prompts and edit selected MIDI ranges. These text models do not provide image/audio generation or reference analysis.
 - **Adaptive workspace**: Panels can be reordered, stacked, or split horizontally/vertically; sizes and collapsed state persist. Art has a separate Canvas/Layers/Tool Options workspace.
-- **Local MIDI templates**: Deterministic editable patterns and rule-based chords are available; they are not AI-generated, reference-conditioned, or rendered audio.
+- **Local MIDI templates**: Deterministic editable patterns and rule-based chords are available; they are not AI-generated or reference-conditioned.
 - **Local-first and cross-platform**: Project metadata, editor state, and validated references are stored locally. Native bundles target Windows, macOS, and Linux; the web UI uses React and Tailwind CSS.
 
-> **Capability status:** Project sharing/authorization, reference-conditioned image generation, audio-reference analysis/MIDI extraction, and training are not implemented. Audio composition returns an explicit unavailable error; no placeholder output is reported as generated audio.
+> **Capability status:** Project sharing/authorization, reference-conditioned image generation, audio-reference analysis/MIDI extraction, and training are not implemented. Provider-generated audio composition returns an explicit unavailable error; no placeholder output is reported as generated audio.
 
-## Screenshots & Workspace Appearance and Layout
+## Workspace Appearance and Layout
 
 These screenshots show original sample content in the local **Artifex Studio — Sample Showcase** project. The Audio Mixer image shows editable MIDI, not rendered audio.
 
@@ -25,7 +25,7 @@ These screenshots show original sample content in the local **Artifex Studio —
 
 ![Audio Mixer showing a MIDI drum pattern in the Sample Showcase project](screenshots/sample-audio-arrangement.png)
 
-### Workspace appearance and layout
+### Appearance, Layouting and motion preferences
 - Theme, accent, spacing, density, corner radius, and motion preferences are configurable and persist locally.
 - Studio panels form a saved, resizable split tree with no fixed dock count or tab groups. Drag a panel onto another to stack it vertically, or use an edge to split; Art has an independent Canvas/Layers/Tool Options workspace.
 - Proposals and project history appear in the History & Activity dock when populated. Reduced-motion preferences are respected.
@@ -67,7 +67,7 @@ The Linux alpha bundle uses CPU-only PyTorch to stay below GitHub's per-file rel
 3. API documentation is available at **http://127.0.0.1:8000/docs**.
 
 ### Alpha limitations
-- Audio composition currently returns an explicit unavailable error; no production music-generation backend is configured.
+- Provider-generated audio composition currently returns an explicit unavailable error; no production music-generation backend is configured. Local offline WAV preview/render is available for one selected track and zone.
 - Audio-reference analysis, MIDI transcription, reference-conditioned image/audio generation, multi-user sharing/authorization, and training are not implemented.
 - Local model support is limited to Ollama/LM Studio text inference for Art prompt refinement and scoped MIDI edits; local image generation and text-to-audio composition are not implemented.
 - Scene-context extraction is also unavailable; the UI reports that state rather than returning sample metadata.
@@ -138,7 +138,49 @@ npm --prefix frontend test
 npm --prefix frontend run build
 ```
 
+## External agent and MCP integration
 
+Artifex exposes provider-neutral external-agent endpoints for LLMs, harnesses,
+and MCP-compatible clients:
+
+- `GET /api/tools/manifest` describes the implemented tools and strict JSON
+  schemas.
+- `POST /api/tools/call` invokes an implemented tool by name.
+- `POST /api/tools/mcp` accepts MCP-compatible JSON-RPC 2.0 methods
+  `initialize`, `tools/list`, and `tools/call`.
+
+The implemented tools are `image.generate`,
+`asset.project.get-state`, `asset.candidate.validate`,
+`asset.pack.export`, and `asset.pack.import`. Image generation requires exact
+provider/declaration fields only from the selected provider configuration;
+generated output is pending human review and must not be treated as approved
+asset-pack content. Inpainting and audio generation are not advertised until
+their providers and acceptance fixtures exist.
+
+Example MCP initialization:
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}
+```
+
+Example image-tool call:
+
+```json
+{
+  "jsonrpc":"2.0",
+  "id":2,
+  "method":"tools/call",
+  "params":{
+    "name":"image.generate",
+    "arguments":{"prompt":"128x128 exact-slot hero head","seed":42,"steps":20,"width":128,"height":128}
+  }
+}
+```
+
+External clients must validate returned `requires_review`/`approval_state`
+claims and use the existing project asset-pipeline candidate/pack endpoints
+before approval or export. Credentials are never accepted or returned by the
+tool manifest/profile contract.
 
 ## Contributing
 

@@ -38,15 +38,31 @@ export interface Shortcut {
   category?: string
 }
 
+function isEditableTarget(target: EventTarget | null) {
+  if (!(target instanceof Element)) return false
+  if (target.closest('input, textarea, select')) return true
+
+  const contentEditable = target.closest('[contenteditable]')
+  return contentEditable !== null &&
+    contentEditable.getAttribute('contenteditable')?.toLowerCase() !== 'false'
+}
+
+export function isKeyboardInteractiveTarget(target: EventTarget | null) {
+  if (!(target instanceof Element)) return false
+  return isEditableTarget(target) || target.closest(
+    'button, a[href], summary, [role="button"], [role="link"], [role="checkbox"], [role="radio"], [role="switch"], [role="tab"], [role^="menuitem"], [role="option"], [role="slider"], [role="spinbutton"], [role="combobox"], [role="listbox"], [role="treeitem"]',
+  ) !== null
+}
+
 export function useKeyboardShortcuts(shortcuts: Shortcut[]) {
   
   const handleKeyPress = useCallback((event: KeyboardEvent) => {
     if (
-      event.target instanceof HTMLElement &&
-      (event.target.isContentEditable || event.target.closest('input, textarea, select, [contenteditable="true"]'))
-    ) {
-      return
-    }
+      event.defaultPrevented ||
+      event.isComposing ||
+      event.key === 'Process' ||
+      isEditableTarget(event.target)
+    ) return
 
     for (const shortcut of shortcuts) {
       const matchesKey = event.key.toLowerCase() === shortcut.key.toLowerCase()

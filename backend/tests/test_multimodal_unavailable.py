@@ -21,12 +21,129 @@ def test_cross_modal_generation_is_reported_as_unavailable():
         manager.GetImageFromAudio("encoded-audio", "abstract image")
 
 
-def test_agent_manifest_excludes_unimplemented_image_and_audio_tools():
+def test_agent_manifest_advertises_only_implemented_or_safe_asset_tools():
     response = client.get("/api/tools/manifest")
 
     assert response.status_code == 200
     names = {tool["name"] for tool in response.json()["tools"]}
-    assert names == {"image.generate"}
+    assert names == {
+        "image.generate",
+        "asset.project.get-state",
+        "asset.candidate.validate",
+        "asset.pack.export",
+        "asset.pack.import",
+    }
+
+
+def test_external_tool_manifest_has_strict_image_generation_schema():
+    response = client.get("/api/tools/manifest")
+    tool = next(tool for tool in response.json()["tools"] if tool["name"] == "image.generate")
+
+    assert tool["requires_review"] is True
+    assert tool["parameters"]["required"] == ["prompt"]
+    assert tool["parameters"]["additionalProperties"] is False
+    assert tool["parameters"]["properties"]["num_variations"]["enum"] == [1]
+    exact_slot = tool["parameters"]["properties"]["exact_slot"]
+    assert "slot_id" in exact_slot["properties"]
+    assert exact_slot["properties"]["allowed_opaque_bounds"]["additionalProperties"] is False
+
+    candidate_tool = next(
+        tool for tool in response.json()["tools"]
+        if tool["name"] == "asset.candidate.validate"
+    )
+    candidate_schema = candidate_tool["parameters"]["properties"]["candidate"]
+    assert candidate_schema["required"] == [
+        "schema_version",
+        "candidate_id",
+        "part_id",
+        "provider_recipe_id",
+        "assets",
+    ]
+
+
+def test_tool_call_rejects_unknown_arguments_and_dimensions(monkeypatch):
+    response = client.post(
+        "/api/tools/call",
+        json={
+            "tool_name": "image.generate",
+            "arguments": {"prompt": "exact slot", "width": 510, "height": 512},
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "error"
+    assert "invalid_arguments.width" in body["error"]
+
+
+def test_mcp_initialize_list_and_call(monkeypatch):
+    async def fake_generate(prompt, seed, gen_config):
+        assert prompt == "A 128x128 hero head"
+        assert seed == 7
+        assert gen_config["steps"] == 20
+        assert gen_config["exact_slot"]["slot_id"] == "slot.hero.head"
+        assert gen_config["render_scale"] == 2
+        return {
+            "image_base64": "encoded",
+            "seed": seed,
+            "backend": "test",
+            "provider": "diffusers",
+        }
+
+    monkeypatch.setattr("routes.ai_tools.art_service.generate", fake_generate)
+
+    initialize = client.post(
+        "/api/tools/mcp",
+        json={"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+    )
+    assert initialize.status_code == 200
+    assert initialize.json()["result"]["serverInfo"]["name"] == "artifex-studio"
+
+    listed = client.post(
+        "/api/tools/mcp",
+        json={"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+    )
+    assert listed.status_code == 200
+    assert listed.json()["result"]["tools"][0]["name"] == "image.generate"
+
+    called = client.post(
+        "/api/tools/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {
+                "name": "image.generate",
+                "arguments": {
+                    "prompt": "A 128x128 hero head",
+                    "seed": 7,
+                    "exact_slot": {
+                        "slot_id": "slot.hero.head",
+                        "part_id": "part.hero.head",
+                        "bone_id": "bone.head",
+                        "width": 128,
+                        "height": 128,
+                        "anchor": {"x": 64, "y": 32},
+                        "allowed_opaque_bounds": {
+                            "min_x": 0,
+                            "min_y": 0,
+                            "max_x": 127,
+                            "max_y": 127,
+                        },
+                        "required_channels": ["base_rgb", "alpha"],
+                        "prompt": "exact hero head",
+                        "candidate_count": 1,
+                        "retry_count": 0,
+                    },
+                    "render_scale": 2,
+                },
+            },
+        },
+    )
+    assert called.status_code == 200
+    result = called.json()["result"]
+    assert result["isError"] is False
+    assert result["structuredContent"]["requires_review"] is True
 
 
 @pytest.mark.asyncio

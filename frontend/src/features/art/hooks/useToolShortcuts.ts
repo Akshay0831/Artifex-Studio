@@ -2,27 +2,64 @@ import { useCallback, useEffect, useState } from 'react'
 
 export type ToolShortcutMap = Record<string, string>
 
+export function isEditableShortcutTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false
+  return Boolean(
+    target.closest('input, textarea, select') ||
+    target.closest('[contenteditable]:not([contenteditable="false"])') ||
+    (target instanceof HTMLElement && target.isContentEditable)
+  )
+}
+
+export function resolveToolShortcutMap(
+  saved: unknown,
+  defaults: ToolShortcutMap,
+): ToolShortcutMap {
+  const values = typeof saved === 'object' && saved !== null
+    ? saved as Record<string, unknown>
+    : {}
+  const resolved: ToolShortcutMap = {}
+  const assignedKeys = new Set<string>()
+  const toolIds = Object.keys(defaults)
+
+  for (const toolId of toolIds) {
+    const savedKey = values[toolId]
+    if (typeof savedKey === 'string') {
+      const candidate = savedKey.trim().toLowerCase()
+      if (/^[a-z0-9]$/.test(candidate) && !assignedKeys.has(candidate)) {
+        resolved[toolId] = candidate
+        assignedKeys.add(candidate)
+        continue
+      }
+    }
+
+    const defaultKey = defaults[toolId]?.toLowerCase()
+    if (/^[a-z0-9]$/.test(defaultKey) && !assignedKeys.has(defaultKey)) {
+      resolved[toolId] = defaultKey
+      assignedKeys.add(defaultKey)
+      continue
+    }
+
+    const fallbackKey = 'abcdefghijklmnopqrstuvwxyz0123456789'
+      .split('')
+      .find(candidate => !assignedKeys.has(candidate))
+    if (fallbackKey) {
+      resolved[toolId] = fallbackKey
+      assignedKeys.add(fallbackKey)
+    } else {
+      resolved[toolId] = ''
+    }
+  }
+
+  return resolved
+}
+
 function readShortcuts(storageKey: string, defaults: ToolShortcutMap): ToolShortcutMap {
   try {
     const saved: unknown = JSON.parse(window.localStorage.getItem(storageKey) || 'null')
-    if (typeof saved !== 'object' || saved === null) return defaults
-
-    const values = saved as Record<string, unknown>
-    const shortcuts = { ...defaults }
-    const assignedKeys = new Set<string>()
-    Object.keys(defaults).forEach(toolId => {
-      const value = values[toolId]
-      const key = typeof value === 'string' ? value.toLowerCase() : defaults[toolId]
-      if (/^[a-z0-9]$/.test(key) && !assignedKeys.has(key)) {
-        shortcuts[toolId] = key
-        assignedKeys.add(key)
-      } else {
-        assignedKeys.add(shortcuts[toolId])
-      }
-    })
-    return shortcuts
+    return resolveToolShortcutMap(saved, defaults)
   } catch {
-    return defaults
+    return resolveToolShortcutMap(null, defaults)
   }
 }
 
@@ -42,8 +79,7 @@ export function useToolShortcuts(
         event.altKey ||
         event.shiftKey ||
         event.key.length !== 1 ||
-        (event.target instanceof Element &&
-          event.target.closest('input, textarea, select, [contenteditable="true"]'))
+        isEditableShortcutTarget(event.target)
       ) {
         return
       }

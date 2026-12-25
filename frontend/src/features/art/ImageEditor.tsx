@@ -26,7 +26,10 @@ import {
   Wand2,
 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
-import { registerEditorHistory } from '../../core/KeyboardShortcuts';
+import {
+  isKeyboardInteractiveTarget,
+  registerEditorHistory,
+} from '../../core/KeyboardShortcuts';
 import { useStudioStore } from '../../core/useStudioStore';
 import { useWorktree } from '../../core/useWorktree';
 import { useImageEditor } from './hooks/useImageEditor';
@@ -156,6 +159,8 @@ const ImageEditor: React.FC = () => {
 
   const {
     fabricRef,
+    isApplyingHistoryRef,
+    enqueueCanvasRestore,
     activeTool,
     setActiveTool,
     syncCanvasToYjs,
@@ -187,12 +192,12 @@ const ImageEditor: React.FC = () => {
   const activeImagePreviewRef = useRef<boolean | null | undefined>(undefined);
   const imageLoadRevisionRef = useRef(0);
   const canvasRestoreRevisionRef = useRef(0);
-  const canvasRestoreQueueRef = useRef(Promise.resolve());
   const isRestoringCanvasRef = useRef(false);
   const isMutatingCanvasStructureRef = useRef(false);
   const isFreeDrawingPathPendingRef = useRef(false);
   const paintLayerRef = useRef<ArtPaintLayer | null>(null);
   const canvasGestureRef = useRef<CanvasGesture | null>(null);
+  const cancelCanvasPointerInteractionsRef = useRef<((removeCanvasObjects: boolean) => void) | null>(null);
   const contentBoundsRef = useRef<CanvasBounds | null>(null);
   contentBoundsRef.current = contentBounds;
   const viewBoundsRef = useRef(DEFAULT_DOCUMENT_BOUNDS);
@@ -207,7 +212,6 @@ const ImageEditor: React.FC = () => {
     if (nextBounds) yImage?.set('documentBounds', nextBounds);
     else yImage?.delete('documentBounds');
   }, [yImage]);
-
   const handleGenerationBoundsChange = useCallback((bounds: CanvasBounds | null) => {
     if (bounds) yImage?.set('generationBounds', bounds);
     else yImage?.delete('generationBounds');
@@ -273,339 +277,406 @@ const ImageEditor: React.FC = () => {
 
   // Initialize canvas
   useEffect(() => {
-    if (!canvasRef.current) return;
+    let active = true;
+    let cleanupCanvas: (() => void) | null = null;
+    const initializeCanvas = () => {
+      if (!active || !canvasRef.current) return;
 
-    const c = new Canvas(canvasRef.current, {
-      width: CANVAS_SIZE,
-      height: CANVAS_SIZE,
-      backgroundColor: 'transparent',
-      preserveObjectStacking: true,
-      selection: true,
-      defaultCursor: 'crosshair',
-      hoverCursor: 'crosshair'
-    });
-
-    fabricRef.current = c;
-    setCanvas(c);
-
-    const pencilBrush = new PencilBrush(c);
-    c.freeDrawingBrush = pencilBrush;
-    c.isDrawingMode = false;
-
-    // History & Sync events
-    const handleMutation = (event?: { target?: FabricObject }) => {
-      const target = event?.target as ArtCanvasObject | undefined;
-      if (
-        isRestoringCanvasRef.current ||
-        isMutatingCanvasStructureRef.current ||
-        isFreeDrawingPathPendingRef.current ||
-        target?.isTransient
-      ) return;
-      setContentBounds(getCanvasContentBounds(c));
-      syncCanvasToYjs();
-      pushSnapshot();
-    };
-
-    const handleSelection = () => {
-      const activeObject = c.getActiveObjects()[0];
-      const layerIndex = activeObject ? c.getObjects().indexOf(activeObject) : -1;
-      setSelectedLayer(layerIndex !== -1 ? layerIndex : null);
-    };
-
-    c.on('object:modified', handleMutation);
-    c.on('object:added', handleMutation);
-    c.on('object:removed', event => {
-      if (event.target === paintLayerRef.current) paintLayerRef.current = null;
-      handleMutation(event);
-    });
-    c.on('before:path:created', event => {
-      isFreeDrawingPathPendingRef.current = true;
-      const stroke = event.path as ArtCanvasObject;
-      const isEraser = activeToolRef.current === ToolType.ERASER;
-      stroke.isTransient = true;
-      stroke.isEraser = isEraser;
-      stroke.set({
-        globalCompositeOperation: isEraser ? 'destination-out' : 'source-over',
-        selectable: false,
-        evented: false,
-        objectCaching: false,
+      const c = new Canvas(canvasRef.current, {
+        width: CANVAS_SIZE,
+        height: CANVAS_SIZE,
+        backgroundColor: 'transparent',
+        preserveObjectStacking: true,
+        selection: true,
+        defaultCursor: 'crosshair',
+        hoverCursor: 'crosshair'
       });
-    });
-    c.on('path:created', event => {
-      const stroke = event.path as ArtCanvasObject;
-      const isEraser = stroke.isEraser === true;
-      const existingLayer = paintLayerRef.current &&
-        c.getObjects().includes(paintLayerRef.current)
-        ? paintLayerRef.current
-        : c.getObjects().find(object =>
-          (object as ArtCanvasObject).isPaintLayer,
-        ) as ArtPaintLayer | undefined;
-      isMutatingCanvasStructureRef.current = true;
-      try {
-        c.remove(stroke);
-        if (isEraser && !existingLayer) return;
 
-        if (existingLayer) {
-          stroke.isTransient = false;
-          existingLayer.add(stroke);
-          existingLayer.setCoords();
-          paintLayerRef.current = existingLayer;
-        } else {
-          stroke.isTransient = false;
-          const paintLayer = new Group([stroke], {
-            subTargetCheck: false,
-            objectCaching: true,
-          }) as ArtPaintLayer;
-          paintLayer.layerName = 'Paint Layer';
-          paintLayer.isPaintLayer = true;
-          c.add(paintLayer);
-          paintLayerRef.current = paintLayer;
+      let disposed = false;
+      let removePointerCancel = () => {};
+      cleanupCanvas = () => {
+        if (disposed) return;
+        disposed = true;
+        removePointerCancel();
+        paintLayerRef.current = null;
+        canvasGestureRef.current = null;
+        cancelCanvasPointerInteractionsRef.current = null;
+        if (fabricRef.current === c) fabricRef.current = null;
+        void enqueueCanvasRestore(async () => {
+          await c.dispose();
+        }).catch(error => {
+          console.error('Canvas disposal failed', error);
+        });
+      };
+
+      fabricRef.current = c;
+      setCanvas(c);
+
+      const pencilBrush = new PencilBrush(c);
+      c.freeDrawingBrush = pencilBrush;
+      c.isDrawingMode = false;
+
+      // History & Sync events
+      const handleMutation = (event?: { target?: FabricObject }) => {
+        const target = event?.target as ArtCanvasObject | undefined;
+        if (
+          isRestoringCanvasRef.current ||
+          isApplyingHistoryRef.current ||
+          isMutatingCanvasStructureRef.current ||
+          isFreeDrawingPathPendingRef.current ||
+          target?.isTransient
+        ) return;
+        setContentBounds(getCanvasContentBounds(c));
+        syncCanvasToYjs();
+        pushSnapshot();
+      };
+
+      const handleSelection = () => {
+        const activeObject = c.getActiveObjects()[0];
+        const layerIndex = activeObject ? c.getObjects().indexOf(activeObject) : -1;
+        setSelectedLayer(layerIndex !== -1 ? layerIndex : null);
+      };
+
+      c.on('object:modified', handleMutation);
+      c.on('object:added', handleMutation);
+      c.on('object:removed', event => {
+        if (event.target === paintLayerRef.current) paintLayerRef.current = null;
+        handleMutation(event);
+      });
+      c.on('before:path:created', event => {
+        isFreeDrawingPathPendingRef.current = true;
+        const stroke = event.path as ArtCanvasObject;
+        const isEraser = activeToolRef.current === ToolType.ERASER;
+        stroke.isTransient = true;
+        stroke.isEraser = isEraser;
+        stroke.set({
+          globalCompositeOperation: isEraser ? 'destination-out' : 'source-over',
+          selectable: false,
+          evented: false,
+          objectCaching: false,
+        });
+      });
+      c.on('path:created', event => {
+        const stroke = event.path as ArtCanvasObject;
+        const isEraser = stroke.isEraser === true;
+        const existingLayer = paintLayerRef.current &&
+          c.getObjects().includes(paintLayerRef.current)
+          ? paintLayerRef.current
+          : c.getObjects().find(object =>
+            (object as ArtCanvasObject).isPaintLayer,
+          ) as ArtPaintLayer | undefined;
+        isMutatingCanvasStructureRef.current = true;
+        try {
+          c.remove(stroke);
+          if (isEraser && !existingLayer) return;
+
+          if (existingLayer) {
+            stroke.isTransient = false;
+            existingLayer.add(stroke);
+            existingLayer.setCoords();
+            paintLayerRef.current = existingLayer;
+          } else {
+            stroke.isTransient = false;
+            const paintLayer = new Group([stroke], {
+              subTargetCheck: false,
+              objectCaching: true,
+            }) as ArtPaintLayer;
+            paintLayer.layerName = 'Paint Layer';
+            paintLayer.isPaintLayer = true;
+            c.add(paintLayer);
+            paintLayerRef.current = paintLayer;
+          }
+        } finally {
+          isFreeDrawingPathPendingRef.current = false;
+          isMutatingCanvasStructureRef.current = false;
         }
-      } finally {
-        isFreeDrawingPathPendingRef.current = false;
-        isMutatingCanvasStructureRef.current = false;
-      }
-      c.requestRenderAll();
-      setContentBounds(getCanvasContentBounds(c));
-      syncCanvasToYjs();
-      pushSnapshot();
-    });
-    c.on('selection:created', handleSelection);
-    c.on('selection:updated', handleSelection);
-    c.on('selection:cleared', () => setSelectedLayer(null));
+        c.requestRenderAll();
+        setContentBounds(getCanvasContentBounds(c));
+        syncCanvasToYjs();
+        pushSnapshot();
+      });
+      c.on('selection:created', handleSelection);
+      c.on('selection:updated', handleSelection);
+      c.on('selection:cleared', () => setSelectedLayer(null));
 
-    // Wheel Zoom centered at cursor
-    c.on('mouse:wheel', (opt: any) => {
-      const delta = opt.e.deltaY;
-      let zoom = c.getZoom() * (0.999 ** delta);
-      zoom = Math.min(Math.max(0.1, zoom), 10);
-      c.zoomToPoint(c.getViewportPoint(opt.e), zoom);
-      setZoomLevel(Math.round(zoom * 100));
-      opt.e.preventDefault();
-      opt.e.stopPropagation();
-    });
+      // Wheel Zoom centered at cursor
+      c.on('mouse:wheel', (opt: any) => {
+        const delta = opt.e.deltaY;
+        let zoom = c.getZoom() * (0.999 ** delta);
+        zoom = Math.min(Math.max(0.1, zoom), 10);
+        c.zoomToPoint(c.getViewportPoint(opt.e), zoom);
+        setZoomLevel(Math.round(zoom * 100));
+        opt.e.preventDefault();
+        opt.e.stopPropagation();
+      });
 
-    // Panning with drag
-    let isDragging = false;
-    let lastPosX = 0;
-    let lastPosY = 0;
+      // Panning with drag
+      let isDragging = false;
+      let lastPosX = 0;
+      let lastPosY = 0;
 
-    // Marquee selection dragging
-    let isSelectingMarquee = false;
-    let marqueeRect: Rect | null = null;
-    let marqueeStartX = 0;
-    let marqueeStartY = 0;
-    const removeTransientGesture = (
-      gesture: CanvasGesture | null = canvasGestureRef.current,
-    ) => {
-      if (!gesture) return;
-      if (canvasGestureRef.current === gesture) canvasGestureRef.current = null;
-      isMutatingCanvasStructureRef.current = true;
-      c.remove(gesture.object);
-      isMutatingCanvasStructureRef.current = false;
-      c.requestRenderAll();
+      // Marquee selection dragging
+      let isSelectingMarquee = false;
+      let marqueeRect: Rect | null = null;
+      let marqueeStartX = 0;
+      let marqueeStartY = 0;
+      const removeTransientGesture = (
+        gesture: CanvasGesture | null = canvasGestureRef.current,
+      ) => {
+        if (!gesture) return;
+        if (canvasGestureRef.current === gesture) canvasGestureRef.current = null;
+        isMutatingCanvasStructureRef.current = true;
+        try {
+          c.remove(gesture.object);
+        } finally {
+          isMutatingCanvasStructureRef.current = false;
+        }
+        c.requestRenderAll();
+      };
+
+      c.on('mouse:down', (opt: any) => {
+        if (isRestoringCanvasRef.current) return;
+        const evt = opt.e;
+        // Middle click (button === 1) or Spacebar held down
+        if (evt.button === 1 || evt.altKey || isSpacePanningRef.current) {
+          isDragging = true;
+          c.selection = false;
+          const pointer = c.getViewportPoint(evt);
+          lastPosX = pointer.x;
+          lastPosY = pointer.y;
+          return;
+        }
+
+        const activeTool = activeToolRef.current;
+        if (
+          evt.button === 0 &&
+          (activeTool === ToolType.SHAPE || activeTool === ToolType.CROP)
+        ) {
+          const point = c.getScenePoint(evt);
+          if (activeTool === ToolType.SHAPE) {
+            const settings = toolSettingsRef.current;
+            if (!settings) return;
+            const shapeType = settings.shapeType ?? ShapeType.RECTANGLE;
+            const object = createShapePreview(shapeType, point, settings);
+            canvasGestureRef.current = { kind: 'shape', start: point, shapeType, object };
+          } else {
+            const object = Object.assign(new Rect({
+              left: point.x,
+              top: point.y,
+              width: 1,
+              height: 1,
+              fill: 'rgba(99, 102, 241, 0.12)',
+              stroke: '#6366f1',
+              strokeWidth: 1,
+              strokeDashArray: [6, 4],
+              selectable: false,
+              evented: false,
+              objectCaching: false,
+            }), { isTransient: true });
+            canvasGestureRef.current = { kind: 'crop', start: point, object };
+          }
+          c.selection = false;
+          c.add(canvasGestureRef.current.object);
+          c.requestRenderAll();
+          return;
+        }
+
+        if (activeToolRef.current === ToolType.SELECTION && evt.button === 0) {
+          isSelectingMarquee = true;
+          c.selection = false;
+          c.getObjects().filter((o: any) => o.isMarquee).forEach(o => c.remove(o));
+
+          const pointer = c.getScenePoint(opt.e);
+          marqueeStartX = pointer.x;
+          marqueeStartY = pointer.y;
+
+          marqueeRect = new Rect({
+            left: marqueeStartX,
+            top: marqueeStartY,
+            width: 0,
+            height: 0,
+            fill: 'rgba(99, 102, 241, 0.15)',
+            stroke: '#6366f1',
+            strokeWidth: 1.5,
+            strokeDashArray: [4, 4],
+            selectable: true,
+            hasRotatingPoint: false,
+          });
+          (marqueeRect as any).isMarquee = true;
+          (marqueeRect as any).layerName = 'Marquee Selection';
+          c.add(marqueeRect);
+          c.renderAll();
+        }
+      });
+
+      c.on('mouse:move', (opt: any) => {
+        if (isRestoringCanvasRef.current) return;
+        if (isDragging) {
+          const pointer = c.getViewportPoint(opt.e);
+          const vpt = c.viewportTransform;
+          if (vpt) {
+            vpt[4] += pointer.x - lastPosX;
+            vpt[5] += pointer.y - lastPosY;
+            c.requestRenderAll();
+          }
+          lastPosX = pointer.x;
+          lastPosY = pointer.y;
+          return;
+        }
+
+        const gesture = canvasGestureRef.current;
+        if (gesture) {
+          const point = c.getScenePoint(opt.e);
+          if (gesture.kind === 'shape') {
+            updateShapePreview(gesture.object, gesture.shapeType, gesture.start, point);
+          } else {
+            gesture.object.set({
+              left: Math.min(gesture.start.x, point.x),
+              top: Math.min(gesture.start.y, point.y),
+              width: Math.max(1, Math.abs(point.x - gesture.start.x)),
+              height: Math.max(1, Math.abs(point.y - gesture.start.y)),
+            });
+            gesture.object.setCoords();
+          }
+          c.requestRenderAll();
+          return;
+        }
+
+        if (isSelectingMarquee && marqueeRect) {
+          const pointer = c.getScenePoint(opt.e);
+          const left = Math.min(marqueeStartX, pointer.x);
+          const top = Math.min(marqueeStartY, pointer.y);
+          const width = Math.abs(pointer.x - marqueeStartX);
+          const height = Math.abs(pointer.y - marqueeStartY);
+          marqueeRect.set({ left, top, width, height });
+          c.renderAll();
+        }
+      });
+
+      c.on('mouse:up', (opt: any) => {
+        if (isRestoringCanvasRef.current) return;
+        if (isDragging) {
+          isDragging = false;
+          c.selection = activeToolRef.current === ToolType.SELECT;
+        }
+
+        const gesture = canvasGestureRef.current;
+        if (gesture) {
+          const point = opt?.e ? c.getScenePoint(opt.e) : gesture.start;
+          canvasGestureRef.current = null;
+          if (gesture.kind === 'shape') {
+            const settings = toolSettingsRef.current;
+            if (!settings) {
+              removeTransientGesture(gesture);
+              return;
+            }
+            const dragDistance = Math.max(
+              Math.abs(point.x - gesture.start.x),
+              Math.abs(point.y - gesture.start.y),
+            );
+            const end = dragDistance < 3
+              ? new Point(gesture.start.x + 100, gesture.start.y + 100)
+              : point;
+            updateShapePreview(gesture.object, gesture.shapeType, gesture.start, end);
+            Object.assign(gesture.object, {
+              isTransient: false,
+              layerName: gesture.shapeType === ShapeType.CIRCLE
+                ? 'Circle'
+                : gesture.shapeType === ShapeType.TRIANGLE
+                  ? 'Triangle'
+                  : 'Rectangle',
+            });
+            gesture.object.set({
+              opacity: settings.opacity,
+              strokeDashArray: undefined,
+              selectable: true,
+              evented: true,
+              objectCaching: true,
+            });
+            gesture.object.setCoords();
+            c.setActiveObject(gesture.object);
+            c.fire('object:modified', { target: gesture.object });
+            c.requestRenderAll();
+            setActiveTool(ToolType.SELECT);
+          } else {
+            const left = Math.min(gesture.start.x, point.x);
+            const top = Math.min(gesture.start.y, point.y);
+            const width = Math.min(8192, Math.abs(point.x - gesture.start.x));
+            const height = Math.min(8192, Math.abs(point.y - gesture.start.y));
+            isMutatingCanvasStructureRef.current = true;
+            c.remove(gesture.object);
+            isMutatingCanvasStructureRef.current = false;
+            if (width >= 2 && height >= 2) {
+              handleDocumentBoundsChange({ left, top, width, height });
+            }
+            c.requestRenderAll();
+          }
+          return;
+        }
+
+        if (isSelectingMarquee) {
+          isSelectingMarquee = false;
+          if (marqueeRect && ((marqueeRect.width || 0) < 5 || (marqueeRect.height || 0) < 5)) {
+            c.remove(marqueeRect);
+            marqueeRect = null;
+          } else if (marqueeRect) {
+            c.setActiveObject(marqueeRect);
+          }
+          c.renderAll();
+        }
+      });
+
+      const cancelPointerInteraction = (removeCanvasObjects: boolean) => {
+        isDragging = false;
+        const cancelledGesture = canvasGestureRef.current;
+        canvasGestureRef.current = null;
+        if (removeCanvasObjects) removeTransientGesture(cancelledGesture);
+
+        const cancelledMarquee = isSelectingMarquee ? marqueeRect : null;
+        isSelectingMarquee = false;
+        marqueeRect = null;
+        if (removeCanvasObjects && cancelledMarquee) {
+          isMutatingCanvasStructureRef.current = true;
+          try {
+            c.remove(cancelledMarquee);
+          } finally {
+            isMutatingCanvasStructureRef.current = false;
+          }
+        }
+
+        if (removeCanvasObjects) {
+          c.selection = activeToolRef.current === ToolType.SELECT;
+          c.requestRenderAll();
+        }
+      };
+      cancelCanvasPointerInteractionsRef.current = cancelPointerInteraction;
+      const handlePointerCancel = () => cancelPointerInteraction(true);
+      removePointerCancel = () => window.removeEventListener('pointercancel', handlePointerCancel);
+      window.addEventListener('pointercancel', handlePointerCancel);
     };
 
-    c.on('mouse:down', (opt: any) => {
-      const evt = opt.e;
-      // Middle click (button === 1) or Spacebar held down
-      if (evt.button === 1 || evt.altKey || isSpacePanningRef.current) {
-        isDragging = true;
-        c.selection = false;
-        const pointer = c.getViewportPoint(evt);
-        lastPosX = pointer.x;
-        lastPosY = pointer.y;
-        return;
-      }
-
-      const activeTool = activeToolRef.current;
-      if (
-        evt.button === 0 &&
-        (activeTool === ToolType.SHAPE || activeTool === ToolType.CROP)
-      ) {
-        const point = c.getScenePoint(evt);
-        if (activeTool === ToolType.SHAPE) {
-          const settings = toolSettingsRef.current;
-          if (!settings) return;
-          const shapeType = settings.shapeType ?? ShapeType.RECTANGLE;
-          const object = createShapePreview(shapeType, point, settings);
-          canvasGestureRef.current = { kind: 'shape', start: point, shapeType, object };
-        } else {
-          const object = Object.assign(new Rect({
-            left: point.x,
-            top: point.y,
-            width: 1,
-            height: 1,
-            fill: 'rgba(99, 102, 241, 0.12)',
-            stroke: '#6366f1',
-            strokeWidth: 1,
-            strokeDashArray: [6, 4],
-            selectable: false,
-            evented: false,
-            objectCaching: false,
-          }), { isTransient: true });
-          canvasGestureRef.current = { kind: 'crop', start: point, object };
-        }
-        c.selection = false;
-        c.add(canvasGestureRef.current.object);
-        c.requestRenderAll();
-        return;
-      }
-
-      if (activeToolRef.current === ToolType.SELECTION && evt.button === 0) {
-        isSelectingMarquee = true;
-        c.selection = false;
-        c.getObjects().filter((o: any) => o.isMarquee).forEach(o => c.remove(o));
-
-        const pointer = c.getScenePoint(opt.e);
-        marqueeStartX = pointer.x;
-        marqueeStartY = pointer.y;
-
-        marqueeRect = new Rect({
-          left: marqueeStartX,
-          top: marqueeStartY,
-          width: 0,
-          height: 0,
-          fill: 'rgba(99, 102, 241, 0.15)',
-          stroke: '#6366f1',
-          strokeWidth: 1.5,
-          strokeDashArray: [4, 4],
-          selectable: true,
-          hasRotatingPoint: false,
-        });
-        (marqueeRect as any).isMarquee = true;
-        (marqueeRect as any).layerName = 'Marquee Selection';
-        c.add(marqueeRect);
-        c.renderAll();
-      }
+    void enqueueCanvasRestore(async () => {
+      initializeCanvas();
+    }).catch(error => {
+      cleanupCanvas?.();
+      console.error('Canvas initialization failed', error);
+      toast.error('Canvas editor could not be initialized.');
     });
-
-    c.on('mouse:move', (opt: any) => {
-      if (isDragging) {
-        const pointer = c.getViewportPoint(opt.e);
-        const vpt = c.viewportTransform;
-        if (vpt) {
-          vpt[4] += pointer.x - lastPosX;
-          vpt[5] += pointer.y - lastPosY;
-          c.requestRenderAll();
-        }
-        lastPosX = pointer.x;
-        lastPosY = pointer.y;
-        return;
-      }
-
-      const gesture = canvasGestureRef.current;
-      if (gesture) {
-        const point = c.getScenePoint(opt.e);
-        if (gesture.kind === 'shape') {
-          updateShapePreview(gesture.object, gesture.shapeType, gesture.start, point);
-        } else {
-          gesture.object.set({
-            left: Math.min(gesture.start.x, point.x),
-            top: Math.min(gesture.start.y, point.y),
-            width: Math.max(1, Math.abs(point.x - gesture.start.x)),
-            height: Math.max(1, Math.abs(point.y - gesture.start.y)),
-          });
-          gesture.object.setCoords();
-        }
-        c.requestRenderAll();
-        return;
-      }
-
-      if (isSelectingMarquee && marqueeRect) {
-        const pointer = c.getScenePoint(opt.e);
-        const left = Math.min(marqueeStartX, pointer.x);
-        const top = Math.min(marqueeStartY, pointer.y);
-        const width = Math.abs(pointer.x - marqueeStartX);
-        const height = Math.abs(pointer.y - marqueeStartY);
-        marqueeRect.set({ left, top, width, height });
-        c.renderAll();
-      }
-    });
-
-    c.on('mouse:up', (opt: any) => {
-      if (isDragging) {
-        isDragging = false;
-        c.selection = activeToolRef.current === ToolType.SELECT;
-      }
-
-      const gesture = canvasGestureRef.current;
-      if (gesture) {
-        const point = opt?.e ? c.getScenePoint(opt.e) : gesture.start;
-        canvasGestureRef.current = null;
-        if (gesture.kind === 'shape') {
-          const settings = toolSettingsRef.current;
-          if (!settings) {
-            removeTransientGesture(gesture);
-            return;
-          }
-          const dragDistance = Math.max(
-            Math.abs(point.x - gesture.start.x),
-            Math.abs(point.y - gesture.start.y),
-          );
-          const end = dragDistance < 3
-            ? new Point(gesture.start.x + 100, gesture.start.y + 100)
-            : point;
-          updateShapePreview(gesture.object, gesture.shapeType, gesture.start, end);
-          Object.assign(gesture.object, {
-            isTransient: false,
-            layerName: gesture.shapeType === ShapeType.CIRCLE
-              ? 'Circle'
-              : gesture.shapeType === ShapeType.TRIANGLE
-                ? 'Triangle'
-                : 'Rectangle',
-          });
-          gesture.object.set({
-            opacity: settings.opacity,
-            strokeDashArray: undefined,
-            selectable: true,
-            evented: true,
-            objectCaching: true,
-          });
-          gesture.object.setCoords();
-          c.setActiveObject(gesture.object);
-          c.fire('object:modified', { target: gesture.object });
-          c.requestRenderAll();
-          setActiveTool(ToolType.SELECT);
-        } else {
-          const left = Math.min(gesture.start.x, point.x);
-          const top = Math.min(gesture.start.y, point.y);
-          const width = Math.min(8192, Math.abs(point.x - gesture.start.x));
-          const height = Math.min(8192, Math.abs(point.y - gesture.start.y));
-          isMutatingCanvasStructureRef.current = true;
-          c.remove(gesture.object);
-          isMutatingCanvasStructureRef.current = false;
-          if (width >= 2 && height >= 2) {
-            handleDocumentBoundsChange({ left, top, width, height });
-          }
-          c.requestRenderAll();
-        }
-        return;
-      }
-
-      if (isSelectingMarquee) {
-        isSelectingMarquee = false;
-        if (marqueeRect && ((marqueeRect.width || 0) < 5 || (marqueeRect.height || 0) < 5)) {
-          c.remove(marqueeRect);
-          marqueeRect = null;
-        } else if (marqueeRect) {
-          c.setActiveObject(marqueeRect);
-        }
-        c.renderAll();
-      }
-    });
-
-    const handlePointerCancel = () => removeTransientGesture();
-    window.addEventListener('pointercancel', handlePointerCancel);
 
     return () => {
-      window.removeEventListener('pointercancel', handlePointerCancel);
-      removeTransientGesture();
-      paintLayerRef.current = null;
-      if (fabricRef.current === c) fabricRef.current = null;
-      c.dispose();
+      active = false;
+      cleanupCanvas?.();
+      cleanupCanvas = null;
     };
-  }, [handleDocumentBoundsChange, pushSnapshot, setActiveTool, syncCanvasToYjs, fabricRef]);
+  }, [
+    enqueueCanvasRestore,
+    handleDocumentBoundsChange,
+    isApplyingHistoryRef,
+    pushSnapshot,
+    setActiveTool,
+    syncCanvasToYjs,
+    fabricRef,
+  ]);
 
   useEffect(() => {
     if (!canvas) return;
@@ -619,9 +690,11 @@ const ImageEditor: React.FC = () => {
     activeImageDataRef.current = undefined;
     activeImagePreviewRef.current = undefined;
     imageLoadRevisionRef.current += 1;
+    resetHistory();
     isRestoringCanvasRef.current = true;
+    cancelCanvasPointerInteractionsRef.current?.(false);
 
-    const restore = canvasRestoreQueueRef.current.then(async () => {
+    enqueueCanvasRestore(async () => {
       const isCurrentCanvas = () =>
         active &&
         revision === canvasRestoreRevisionRef.current &&
@@ -632,6 +705,7 @@ const ImageEditor: React.FC = () => {
         paintLayerRef.current = null;
         canvas.clear();
         canvas.backgroundColor = 'transparent';
+        canvas.selection = activeToolRef.current === ToolType.SELECT;
         if (typeof savedCanvasData === 'string') {
           const parsed: unknown = JSON.parse(savedCanvasData);
           if (
@@ -659,7 +733,6 @@ const ImageEditor: React.FC = () => {
         setContentBounds(bounds);
         setSelectedLayer(null);
         fitCanvasToBounds(explicitBounds ?? bounds ?? DEFAULT_DOCUMENT_BOUNDS);
-        resetHistory();
         pushSnapshot();
         setCanvasStateReady(true);
       } catch (error) {
@@ -676,7 +749,6 @@ const ImageEditor: React.FC = () => {
         setContentBounds(null);
         setSelectedLayer(null);
         fitCanvasToBounds(explicitBounds ?? DEFAULT_DOCUMENT_BOUNDS);
-        resetHistory();
         pushSnapshot();
         toast.error('Saved canvas data could not be restored; the canvas was cleared.');
         setCanvasStateReady(true);
@@ -686,7 +758,6 @@ const ImageEditor: React.FC = () => {
         }
       }
     });
-    canvasRestoreQueueRef.current = restore;
 
     return () => {
       active = false;
@@ -694,7 +765,15 @@ const ImageEditor: React.FC = () => {
         canvasRestoreRevisionRef.current += 1;
       }
     };
-  }, [canvas, yImage, fitCanvasToBounds, resetHistory, pushSnapshot, fabricRef]);
+  }, [
+    canvas,
+    enqueueCanvasRestore,
+    yImage,
+    fitCanvasToBounds,
+    resetHistory,
+    pushSnapshot,
+    fabricRef,
+  ]);
 
   useEffect(() => {
     if (!canvas || !containerRef.current) return;
@@ -732,21 +811,31 @@ const ImageEditor: React.FC = () => {
   // Spacebar panning listener
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.code === 'Space' && !e.repeat && (e.target as HTMLElement).tagName !== 'INPUT' && (e.target as HTMLElement).tagName !== 'TEXTAREA') {
-        setIsSpacePanning(true);
-      }
+      if (
+        e.code !== 'Space' ||
+        e.defaultPrevented ||
+        e.isComposing ||
+        isKeyboardInteractiveTarget(e.target)
+      ) return;
+      e.preventDefault();
+      if (!e.repeat) setIsSpacePanning(true);
     };
     const handleKeyUp = (e: KeyboardEvent) => {
       if (e.code === 'Space') {
         setIsSpacePanning(false);
       }
     };
+    const handleWindowBlur = () => {
+      setIsSpacePanning(false);
+    };
 
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('blur', handleWindowBlur);
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('blur', handleWindowBlur);
     };
   }, []);
 
@@ -762,8 +851,7 @@ const ImageEditor: React.FC = () => {
     const c = fabricRef.current;
     if (!c) return;
 
-    c.skipTargetFind =
-      (activeTool !== ToolType.SELECT && activeTool !== ToolType.TEXT) || isMaskMode;
+    c.skipTargetFind = activeTool !== ToolType.SELECT || isMaskMode;
     if (isMaskMode) {
       c.isDrawingMode = true;
       if (c.freeDrawingBrush) {
@@ -1086,7 +1174,7 @@ const ImageEditor: React.FC = () => {
 
                 <div
                   ref={containerRef}
-                  className="studio-canvas-viewport relative min-h-0 min-w-0 flex-1 overflow-hidden"
+                  className={`studio-canvas-viewport relative min-h-0 min-w-0 flex-1 overflow-hidden ${canvasStateReady ? '' : 'pointer-events-none'}`}
                 >
                   <canvas
                     ref={canvasRef}

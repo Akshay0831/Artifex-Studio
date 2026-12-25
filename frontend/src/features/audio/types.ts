@@ -348,6 +348,55 @@ export function getAudioAutomationBaseValue(
   }
 }
 
+export function applyAudioAutomationRange(
+  layer: AudioTrackLayer,
+  zone: SongZone,
+  target: AudioAutomationTarget,
+  range: AudioStepRange,
+  value: number,
+): AudioTrackLayer {
+  const lastStep = Math.max(0, Math.round(zone.lengthSteps) - 1);
+  const startStep = Math.max(0, Math.min(lastStep, Math.round(range.startStep)));
+  const endStep = Math.max(startStep, Math.min(lastStep, Math.round(range.endStep)));
+  const baseValue = getAudioAutomationBaseValue(layer, target);
+  const lanes = [...(layer.automation ?? [])];
+  const laneIndex = lanes.findIndex(lane =>
+    lane.zoneId === zone.id && lane.target === target,
+  );
+  const existingLane = laneIndex >= 0 ? lanes[laneIndex] : undefined;
+  const pointByStep = new Map<number, number>();
+
+  existingLane?.points
+    .filter(point => point.step < startStep - 1 || point.step > endStep)
+    .forEach(point => pointByStep.set(point.step, point.value));
+  if (startStep > 0) {
+    pointByStep.set(
+      startStep - 1,
+      getAudioAutomationValue(existingLane, startStep - 1, baseValue),
+    );
+  }
+  const normalizedValue = normalizeAutomationValue(target, value);
+  pointByStep.set(startStep, normalizedValue);
+  pointByStep.set(endStep, normalizedValue);
+  pointByStep.set(
+    endStep + 1,
+    getAudioAutomationValue(existingLane, endStep + 1, baseValue),
+  );
+
+  const nextLane: AudioAutomationLane = {
+    id: existingLane?.id ?? `automation-${zone.id}-${target}`,
+    zoneId: zone.id,
+    target,
+    points: [...pointByStep.entries()]
+      .sort(([left], [right]) => left - right)
+      .map(([step, pointValue]) => ({ step, value: pointValue })),
+  };
+  if (laneIndex >= 0) lanes[laneIndex] = nextLane;
+  else lanes.push(nextLane);
+
+  return { ...layer, automation: lanes };
+}
+
 export interface SongProject {
   title: string;
   bpm: number;

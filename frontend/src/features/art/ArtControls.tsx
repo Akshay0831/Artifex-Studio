@@ -73,7 +73,9 @@ export const ArtControls: React.FC = () => {
     model,
     providerId,
     generationBounds,
+    providerCapabilities,
   } = useArtGeneration();
+  const supportsBatchGeneration = providerCapabilities.includes('batch_image_generation');
 
   const [prompt, setPrompt] = useState('');
   const [seed, setSeed] = useState(0);
@@ -86,6 +88,11 @@ export const ArtControls: React.FC = () => {
   const [preserveAlpha, setPreserveAlpha] = useState(true);
   const [targetWorktree, setTargetWorktree] = useState<'main' | 'experimental'>('main');
   const [isRefining, setIsRefining] = useState(false);
+  useEffect(() => {
+    if (providerId && !supportsBatchGeneration && numVariations !== 1) {
+      setNumVariations(1);
+    }
+  }, [providerId, supportsBatchGeneration, numVariations, setNumVariations]);
   useEffect(() => {
     if (lastMessage?.type === 'prompt_refined') {
       setPrompt(lastMessage.refined);
@@ -557,10 +564,11 @@ export const ArtControls: React.FC = () => {
                     <button
                       key={count}
                       type="button"
+                      disabled={providerId !== null && !supportsBatchGeneration && count !== 1}
                       aria-pressed={numVariations === count}
                       title={`Generate ${count} variation${count === 1 ? '' : 's'}`}
                       onClick={() => setNumVariations(count)}
-                      className={`min-w-7 rounded px-2 py-1 text-[9px] font-bold ${
+                      className={`min-w-7 rounded px-2 py-1 text-[9px] font-bold disabled:cursor-not-allowed disabled:opacity-40 ${
                         numVariations === count
                           ? 'bg-studio-accent text-white'
                           : 'bg-black/20 text-studio-text-dim hover:bg-studio-hover'

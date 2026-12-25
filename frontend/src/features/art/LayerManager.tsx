@@ -1,5 +1,5 @@
-import React, { useEffect, useState, useCallback } from 'react';
-import { Canvas } from 'fabric';
+import React, { useEffect, useRef, useState, useCallback } from 'react';
+import { Canvas, type FabricObject } from 'fabric';
 import * as fabric from 'fabric';
 import { 
   Lock, 
@@ -111,10 +111,26 @@ const LayerManager: React.FC<LayerManagerProps> = ({
   const [backgroundPattern, setBackgroundPattern] = useState<BackgroundPattern>('solid');
   const [backgroundWidth, setBackgroundWidth] = useState(512);
   const [backgroundHeight, setBackgroundHeight] = useState(512);
+  const pendingOpacityChangeRef = useRef<{ canvas: Canvas; target: FabricObject } | null>(null);
 
   const existingBounds = documentBounds ?? contentBounds;
   const existingBoundsWidth = existingBounds?.width;
   const existingBoundsHeight = existingBounds?.height;
+
+  const commitPendingOpacityChange = useCallback(() => {
+    const pending = pendingOpacityChangeRef.current;
+    if (!pending) return;
+    pendingOpacityChangeRef.current = null;
+    pending.canvas.fire('object:modified', { target: pending.target });
+  }, []);
+
+  const notifyObjectModified = (target: FabricObject) => {
+    canvas?.fire('object:modified', { target });
+  };
+
+  useEffect(() => () => {
+    commitPendingOpacityChange();
+  }, [canvas, commitPendingOpacityChange]);
 
   useEffect(() => {
     if (existingBoundsWidth === undefined || existingBoundsHeight === undefined) return;
@@ -281,6 +297,7 @@ const LayerManager: React.FC<LayerManagerProps> = ({
       obj.set({ visible: !obj.visible });
       canvas.renderAll();
       updateLayersFromCanvas();
+      notifyObjectModified(obj);
     }
   };
 
@@ -293,6 +310,7 @@ const LayerManager: React.FC<LayerManagerProps> = ({
       obj.set({ selectable: isLocked, evented: isLocked });
       canvas.renderAll();
       updateLayersFromCanvas();
+      notifyObjectModified(obj);
     }
   };
 
@@ -342,9 +360,12 @@ const LayerManager: React.FC<LayerManagerProps> = ({
       canvas.bringObjectForward(obj);
     } else if (direction === 'down' && index > 0) {
       canvas.sendObjectBackwards(obj);
+    } else {
+      return;
     }
     canvas.renderAll();
     updateLayersFromCanvas();
+    notifyObjectModified(obj);
   };
 
   const setLayerOpacity = (index: number, opacityVal: number) => {
@@ -352,10 +373,22 @@ const LayerManager: React.FC<LayerManagerProps> = ({
     const objects = canvas.getObjects();
     const obj = objects[index];
     if (obj) {
+      const pending = pendingOpacityChangeRef.current;
+      if (pending && (pending.canvas !== canvas || pending.target !== obj)) {
+        commitPendingOpacityChange();
+      }
       obj.set({ opacity: opacityVal });
       canvas.renderAll();
       updateLayersFromCanvas();
+      pendingOpacityChangeRef.current = { canvas, target: obj };
     }
+  };
+
+  const layerOpacityEditEndHandlers = {
+    onPointerUp: commitPendingOpacityChange,
+    onPointerCancel: commitPendingOpacityChange,
+    onKeyUp: commitPendingOpacityChange,
+    onBlur: commitPendingOpacityChange,
   };
 
   const setLayerBlendMode = (index: number, mode: GlobalCompositeOperation) => {
@@ -366,6 +399,7 @@ const LayerManager: React.FC<LayerManagerProps> = ({
       obj.set({ globalCompositeOperation: mode });
       canvas.renderAll();
       updateLayersFromCanvas();
+      notifyObjectModified(obj);
     }
   };
 
@@ -374,7 +408,11 @@ const LayerManager: React.FC<LayerManagerProps> = ({
     const objects = canvas.getObjects();
     const obj = objects[index];
     if (obj && tempLayerName.trim()) {
-      (obj as any).layerName = tempLayerName.trim();
+      const nextName = tempLayerName.trim();
+      if ((obj as any).layerName !== nextName) {
+        (obj as any).layerName = nextName;
+        notifyObjectModified(obj);
+      }
       setEditingLayerId(null);
       updateLayersFromCanvas();
     } else {
@@ -659,6 +697,7 @@ const LayerManager: React.FC<LayerManagerProps> = ({
               max="100"
               value={Math.round(activeLayer.opacity * 100)}
               onChange={(e) => setLayerOpacity(selectedLayerIndex, Number(e.target.value) / 100)}
+              {...layerOpacityEditEndHandlers}
               className="w-full accent-studio-accent h-1.5 bg-black/40 rounded appearance-none cursor-pointer"
             />
           </div>
