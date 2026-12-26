@@ -1431,6 +1431,53 @@ class ProjectAssetService:
             raise ReferenceNotFoundError("Reference content not found")
         return path
 
+    def update_reference_role(
+        self,
+        project_id: str,
+        reference_id: str,
+        role: Optional[str],
+    ) -> Dict[str, Any]:
+        project_id = self._canonical_id(project_id)
+        try:
+            reference_id = str(UUID(reference_id))
+        except (ValueError, TypeError, AttributeError) as error:
+            raise ReferenceNotFoundError("Reference not found") from error
+        if role is not None and role not in self.REFERENCE_ROLES:
+            raise ValueError("Reference role is not supported")
+
+        now = time.time()
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            project_row = self._get_project_row(connection, project_id)
+            row = connection.execute(
+                "SELECT * FROM project_assets WHERE id = ? AND project_id = ?",
+                (reference_id, project_id),
+            ).fetchone()
+            if row is None:
+                raise ReferenceNotFoundError("Reference not found")
+            if row["media_type"] != "image" and role is not None:
+                raise UnsupportedReferenceError(
+                    "Only image references support a purpose"
+                )
+
+            connection.execute(
+                "UPDATE project_assets SET role = ? WHERE id = ? AND project_id = ?",
+                (role, reference_id, project_id),
+            )
+            project = self._project_from_row(project_row)
+            project["updated_at"] = now
+            references = self._list_references(connection, project_id)
+            self._write_project_files(project, references)
+            connection.execute(
+                "UPDATE projects SET updated_at = ? WHERE id = ?",
+                (now, project_id),
+            )
+            updated_reference = connection.execute(
+                "SELECT * FROM project_assets WHERE id = ? AND project_id = ?",
+                (reference_id, project_id),
+            ).fetchone()
+            return self._reference_from_row(updated_reference)
+
     def delete_reference(self, project_id: str, reference_id: str) -> None:
         project_id = self._canonical_id(project_id)
         try:

@@ -2,6 +2,7 @@ import React from 'react'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import AudioMixer from './AudioMixer'
+import { AudioAiTools } from './AudioControls'
 import {
   applyAudioAutomationRange,
   DEFAULT_AUDIO_LAYERS,
@@ -51,6 +52,24 @@ vi.mock('../../core/useStudioStore', () => ({
   useStudioStore: () => ({ featureMaps: { audio: null } }),
 }))
 
+vi.mock('../../core/useProjectConfig', () => ({
+  useProjectConfig: () => ({
+    autoSyncAudio: false,
+    sceneMetadata: null,
+    isAnalyzingScene: false,
+    sceneAnalysisError: null,
+    sceneAnalysisRevision: 0,
+    updateConfig: vi.fn(),
+    analyzeScene: vi.fn(),
+  }),
+}))
+
+vi.mock('./AiSongRecreator', () => ({
+  default: (props: { activeLayerId: string }) => (
+    <div data-testid="audio-ai-session">{props.activeLayerId}</div>
+  ),
+}))
+
 vi.mock('./hooks/useAudioEngine', () => ({
   useAudioEngine: () => ({
     isPlaying: false,
@@ -92,10 +111,26 @@ vi.mock('react-hot-toast', () => ({
 }))
 
 describe('AudioMixer workspace modes', () => {
+  it('hosts MIDI and text-model tools in the AI Tools panel', async () => {
+    render(
+      <>
+        <AudioMixer />
+        <AudioAiTools />
+      </>,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByTestId('audio-ai-session').textContent).toBe(DEFAULT_AUDIO_LAYERS[0].id)
+    })
+    expect(screen.queryByRole('button', { name: 'editor.openMidiTemplates' })).toBeNull()
+  })
+
   it('shows elapsed zero-time and gives the console the full dock workspace', () => {
     const { container } = render(<AudioMixer />)
     expect(screen.getByText(/TIME: 0:00/)).toBeTruthy()
     expect(container.querySelectorAll('.dock-panel').length).toBe(2)
+    const addSection = screen.getByRole('button', { name: 'editor.addSongSection' })
+    expect(addSection.textContent).toContain('editor.sectionLabel')
 
     fireEvent.click(screen.getByRole('button', { name: 'Mixer' }))
 

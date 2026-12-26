@@ -52,6 +52,54 @@ function readStoredLayout(storageKey: string): {
 }
 
 describe('DockWorkspace', () => {
+  it('inserts a newly registered panel after its anchor without replacing saved layout', async () => {
+    const storageKey = 'dock-workspace-insert-after'
+    localStorage.setItem(storageKey, JSON.stringify({
+      version: 2,
+      root: {
+        kind: 'split',
+        id: 'saved-root',
+        axis: 'horizontal',
+        ratio: 0.24,
+        first: { kind: 'panel', panelId: 'controls' },
+        second: { kind: 'panel', panelId: 'editor' },
+      },
+      collapsedPanelIds: ['controls'],
+      activePanelId: 'editor',
+    }))
+    const registeredPanels = [
+      { id: 'controls', title: 'Project Manager', icon: Image, content: <div /> },
+      {
+        id: 'ai-tools',
+        title: 'AI Tools',
+        icon: Layers,
+        content: <div />,
+        insertAfter: { panelId: 'controls', axis: 'vertical' as const, ratio: 0.36 },
+      },
+      { id: 'editor', title: 'Editor', icon: Image, content: <div /> },
+    ]
+
+    render(
+      <DockWorkspace
+        panels={registeredPanels}
+        defaultLayout={{ kind: 'panel', panelId: 'controls' }}
+        storageKey={storageKey}
+      />,
+    )
+
+    await waitFor(() => {
+      const stored = readStoredLayout(storageKey)
+      expect(stored.root?.kind).toBe('split')
+      if (!stored.root || stored.root.kind !== 'split') return
+      expect(stored.root.first.kind).toBe('split')
+      if (stored.root.first.kind !== 'split') return
+      expect(stored.root.first.axis).toBe('vertical')
+      expect(getPanelIds(stored.root)).toEqual(['controls', 'ai-tools', 'editor'])
+      expect(stored.collapsedPanelIds).toEqual(['controls'])
+      expect(stored.activePanelId).toBe('editor')
+    })
+  })
+
   it.each([
     ['audio-style vertical splits', 'vertical', 'ArrowDown'],
     ['art-style horizontal splits', 'horizontal', 'ArrowRight'],

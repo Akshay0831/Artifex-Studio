@@ -44,6 +44,14 @@ import asyncio
 import logging
 import sys
 import importlib.util
+import ipaddress
+from urllib.parse import urlsplit
+from typing import Optional
+
+import httpx
+from aiohttp import web
+from comfy_api_proxy.app import make_app as make_comfy_proxy_app
+from comfy_api_proxy.middleware import make_origin_only_middleware
 
 APP_VERSION = os.getenv("ARTIFEX_VERSION", "0.1.0-alpha")
 
@@ -57,6 +65,71 @@ logging.basicConfig(
     ]
 )
 logger = logging.getLogger("studio.backend.app")
+
+
+def _local_comfy_proxy_port() -> Optional[int]:
+    parsed = urlsplit(settings.COMFY_BASE_URL)
+    host = parsed.hostname
+    if parsed.scheme != "http" or host is None or parsed.path not in ("", "/"):
+        return None
+    try:
+        loopback = ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        loopback = host == "localhost"
+    return (parsed.port or 80) if loopback else None
+
+
+async def _comfy_proxy_is_available() -> bool:
+    try:
+        async with httpx.AsyncClient(timeout=1.0) as client:
+            response = await client.get(
+                f"{settings.COMFY_BASE_URL.rstrip('/')}/api/v2/health"
+            )
+            body = response.json()
+            return (
+                response.status_code == 200
+                and isinstance(body, dict)
+                and body.get("status") == "healthy"
+            )
+    except (httpx.HTTPError, ValueError):
+        return False
+
+
+async def _start_comfy_proxy() -> Optional[web.AppRunner]:
+    if not settings.COMFY_PROXY_AUTOSTART:
+        logger.info("Comfy API v2 proxy autostart is disabled")
+        return None
+    port = _local_comfy_proxy_port()
+    if port is None:
+        logger.info("Comfy API v2 proxy is configured as a non-local endpoint")
+        return None
+    if await _comfy_proxy_is_available():
+        logger.info("Using the existing local Comfy API v2 proxy on port %s", port)
+        return None
+
+    runner = web.AppRunner(
+        make_comfy_proxy_app(
+            settings.COMFYUI_BASE_URL,
+            middlewares=[make_origin_only_middleware()],
+        )
+    )
+    await runner.setup()
+    site = web.TCPSite(runner, host="127.0.0.1", port=port)
+    try:
+        await site.start()
+    except OSError as error:
+        await runner.cleanup()
+        logger.error(
+            "Could not start the local Comfy API v2 proxy on port %s: %s",
+            port,
+            error,
+        )
+        return None
+    logger.info(
+        "Started the local Comfy API v2 proxy on port %s",
+        port,
+    )
+    return runner
 
 plugin_registry.register_trusted_entrypoint(
     "generation_provider",
@@ -72,6 +145,7 @@ async def app_lifespan(_app: FastAPI):
             "generation requires a WebSocket protocol implementation."
         )
     await startup_scaling_components()
+    comfy_proxy_runner = await _start_comfy_proxy()
     status_task = asyncio.create_task(broadcast_status_loop())
     try:
         yield
@@ -81,7 +155,11 @@ async def app_lifespan(_app: FastAPI):
             await status_task
         except asyncio.CancelledError:
             pass
-        await shutdown_scaling_components()
+        try:
+            await shutdown_scaling_components()
+        finally:
+            if comfy_proxy_runner is not None:
+                await comfy_proxy_runner.cleanup()
 
 
 app = FastAPI(

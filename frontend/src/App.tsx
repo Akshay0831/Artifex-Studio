@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Activity, Settings, HelpCircle, History, Palette, X } from 'lucide-react'
+import { Activity, Settings, HelpCircle, History, Palette, X, FolderOpen, Sparkles } from 'lucide-react'
 import { Toaster } from 'react-hot-toast'
 import LanguageSwitcher from './components/LanguageSwitcher'
 import { FullScreenLoader } from './components/common/LoadingSpinner'
@@ -41,16 +41,28 @@ const DEFAULT_APP_LAYOUT: DockLayoutNode = {
 const ART_APP_LAYOUT: DockLayoutNode = {
   kind: 'split',
   axis: 'horizontal',
-  ratio: 0.2,
-  first: { kind: 'panel', panelId: 'controls' },
+  ratio: 0.24,
+  first: {
+    kind: 'split',
+    axis: 'vertical',
+    ratio: 0.36,
+    first: { kind: 'panel', panelId: 'controls' },
+    second: { kind: 'panel', panelId: 'ai-tools' },
+  },
   second: { kind: 'panel', panelId: 'editor' },
 }
 
 const AUDIO_APP_LAYOUT: DockLayoutNode = {
   kind: 'split',
   axis: 'horizontal',
-  ratio: 0.2,
-  first: { kind: 'panel', panelId: 'controls' },
+  ratio: 0.24,
+  first: {
+    kind: 'split',
+    axis: 'vertical',
+    ratio: 0.36,
+    first: { kind: 'panel', panelId: 'controls' },
+    second: { kind: 'panel', panelId: 'ai-tools' },
+  },
   second: { kind: 'panel', panelId: 'editor' },
 }
 
@@ -76,6 +88,7 @@ function InnerApp({ extensions }: AppProps) {
   const [showThemePanel, setShowThemePanel] = useState(false)
 
   const activeExt = extensions.find(extension => extension.id === activeExtId) || extensions[0]
+  const AiToolsPanel = activeExt.aiToolsPanel
   const getExtensionName = (extension: StudioExtension) => extension.localization
     ? t(extension.localization.nameKey, {
       ns: extension.localization.namespace,
@@ -261,14 +274,30 @@ function InnerApp({ extensions }: AppProps) {
             panels={[
               {
                 id: 'controls',
-                title: `${getExtensionName(activeExt)} Controls`,
-                icon: activeExt.icon,
+                title: AiToolsPanel
+                  ? t('editor.projectManager', {
+                    ns: activeExt.localization?.namespace,
+                    defaultValue: 'Project Manager',
+                  })
+                  : `${getExtensionName(activeExt)} Controls`,
+                icon: AiToolsPanel ? FolderOpen : activeExt.icon,
                 content: (
                   <StudioErrorBoundary key={`${activeExt.id}-controls`}>
                     <activeExt.sidebarControls />
                   </StudioErrorBoundary>
                 ),
               },
+              ...(AiToolsPanel ? [{
+                id: 'ai-tools',
+                title: 'AI Tools',
+                icon: Sparkles,
+                insertAfter: { panelId: 'controls', axis: 'vertical' as const, ratio: 0.36 },
+                content: (
+                  <StudioErrorBoundary key={`${activeExt.id}-ai-tools`}>
+                    <AiToolsPanel />
+                  </StudioErrorBoundary>
+                ),
+              }] : []),
               {
                 id: 'editor',
                 title: `${getExtensionName(activeExt)} Editor`,
@@ -360,10 +389,18 @@ function InnerApp({ extensions }: AppProps) {
           </div>
           <div className="flex items-center gap-1">
             <Settings size={10} />
-            <span>
+            <span
+              title={vram?.device_type === 'cuda'
+                ? vram.memory_scope === 'device'
+                  ? `Device-wide VRAM: ${vram.used_mb} MB used, ${vram.free_mb} MB free of ${vram.total_mb} MB. Artifex has ${vram.reserved_mb} MB reserved.`
+                  : `Process-local VRAM estimate: ${vram.free_mb} MB free of ${vram.total_mb} MB.`
+                : undefined}
+            >
               {vram ? (
                 vram.device_type === 'cuda'
-                  ? `${vram.device_type.toUpperCase()}: ${vram.free_mb}MB FREE`
+                  ? vram.memory_scope === 'device'
+                    ? `CUDA: ${vram.free_mb}MB FREE`
+                    : `CUDA: ${vram.free_mb}MB PROCESS`
                   : vram.device_type === 'mps'
                     ? `MPS: ${vram.free_mb}MB ESTIMATED`
                     : 'CPU MODE'

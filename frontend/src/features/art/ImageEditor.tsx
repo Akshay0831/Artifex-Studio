@@ -11,6 +11,8 @@ import {
   Triangle,
 } from 'fabric';
 import {
+  ClipboardPaste,
+  Copy,
   Download,
   Undo2,
   Redo2,
@@ -23,6 +25,7 @@ import {
   Paintbrush,
   Maximize2,
   Minimize2,
+  Scissors,
   Wand2,
 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
@@ -32,7 +35,13 @@ import {
 } from '../../core/KeyboardShortcuts';
 import { useStudioStore } from '../../core/useStudioStore';
 import { useWorktree } from '../../core/useWorktree';
-import { useImageEditor } from './hooks/useImageEditor';
+import {
+  activateImageDocument,
+  getActiveImageDocumentId,
+  getImageDocumentTabs,
+  type ImageDocumentTab,
+  useImageEditor,
+} from './hooks/useImageEditor';
 import { DockWorkspace, type DockLayoutNode } from '../../components/layout/DockWorkspace';
 import LayerManager from './LayerManager';
 import EditingTools from './EditingTools';
@@ -41,6 +50,7 @@ import ArtToolLookup from './ArtToolLookup';
 import { useToolShortcuts } from './hooks/useToolShortcuts';
 import './art-image-editor.css';
 import {
+  CANVAS_OBJECT_PROPERTIES,
   DEFAULT_DOCUMENT_BOUNDS,
   type CanvasBounds,
   getCanvasContentBounds,
@@ -156,6 +166,27 @@ const ImageEditor: React.FC = () => {
   const { featureMaps, yExperimental } = useStudioStore();
   const yImage = featureMaps.image;
   const { isReviewMode, activeProposalId, proposals } = useWorktree();
+  const [activeDocumentId, setActiveDocumentId] = useState('canvas');
+  const [imageDocumentTabs, setImageDocumentTabs] = useState<ImageDocumentTab[]>([
+    { id: 'canvas', name: 'Canvas', sourceReference: null },
+  ]);
+
+  useEffect(() => {
+    const updateDocuments = (event?: { keysChanged: Set<string> }) => {
+      if (event && !event.keysChanged.has('imageDocuments')) return;
+      try {
+        setImageDocumentTabs(getImageDocumentTabs(yImage));
+        setActiveDocumentId(getActiveImageDocumentId(yImage));
+      } catch (error) {
+        console.error('Image document tabs could not be loaded', error);
+        toast.error('Saved image document tabs could not be loaded.');
+      }
+    };
+
+    yImage.observe(updateDocuments);
+    updateDocuments();
+    return () => yImage.unobserve(updateDocuments);
+  }, [yImage]);
 
   const {
     fabricRef,
@@ -165,12 +196,12 @@ const ImageEditor: React.FC = () => {
     setActiveTool,
     syncCanvasToYjs,
     pushSnapshot,
-    resetHistory,
+    selectHistoryDocument,
     undo,
     redo,
     canUndo,
     canRedo
-  } = useImageEditor(yImage);
+  } = useImageEditor(yImage, activeDocumentId);
   const { shortcuts: toolShortcuts } = useToolShortcuts(
     'studio-art-tool-shortcuts:v1',
     ART_TOOL_SHORTCUTS,
@@ -179,6 +210,8 @@ const ImageEditor: React.FC = () => {
 
   const [canvas, setCanvas] = useState<Canvas | null>(null);
   const [selectedLayer, setSelectedLayer] = useState<number | null>(null);
+  const [selectedCanvasObject, setSelectedCanvasObject] = useState<FabricObject | null>(null);
+  const [clipboardObject, setClipboardObject] = useState<FabricObject | null>(null);
   const [contentBounds, setContentBounds] = useState<CanvasBounds | null>(null);
   const [documentBounds, setDocumentBounds] = useState<CanvasBounds | null>(null);
   const [canvasStateReady, setCanvasStateReady] = useState(false);
@@ -196,10 +229,13 @@ const ImageEditor: React.FC = () => {
   const isMutatingCanvasStructureRef = useRef(false);
   const isFreeDrawingPathPendingRef = useRef(false);
   const paintLayerRef = useRef<ArtPaintLayer | null>(null);
+  const activeDocumentIdRef = useRef(activeDocumentId);
+  const clipboardPasteCountRef = useRef(0);
   const canvasGestureRef = useRef<CanvasGesture | null>(null);
   const cancelCanvasPointerInteractionsRef = useRef<((removeCanvasObjects: boolean) => void) | null>(null);
   const contentBoundsRef = useRef<CanvasBounds | null>(null);
   contentBoundsRef.current = contentBounds;
+  activeDocumentIdRef.current = activeDocumentId;
   const viewBoundsRef = useRef(DEFAULT_DOCUMENT_BOUNDS);
   viewBoundsRef.current = documentBounds ?? contentBounds ?? DEFAULT_DOCUMENT_BOUNDS;
   useEffect(() => { activeToolRef.current = activeTool; }, [activeTool]);
@@ -229,6 +265,69 @@ const ImageEditor: React.FC = () => {
     currentCanvas.setViewportTransform(transform);
     setZoomLevel(Math.round(transform[0] * 100));
   }, [fabricRef]);
+
+  const handleActivateDocument = (documentId: string) => {
+    try {
+      activateImageDocument(yImage, documentId);
+    } catch (error) {
+      console.error('Image document could not be opened', error);
+      toast.error('Image document could not be opened.');
+    }
+  };
+
+  const handleCopySelection = useCallback(async (removeSource = false) => {
+    const currentCanvas = fabricRef.current;
+    const selectedObject = currentCanvas?.getActiveObject() ?? selectedCanvasObject;
+    if (!currentCanvas || !selectedObject) return;
+    const sourceDocumentId = activeDocumentIdRef.current;
+
+    try {
+      const copiedObject = await selectedObject.clone(CANVAS_OBJECT_PROPERTIES);
+      if (
+        fabricRef.current !== currentCanvas ||
+        activeDocumentIdRef.current !== sourceDocumentId
+      ) return;
+      setClipboardObject(copiedObject);
+      clipboardPasteCountRef.current = 0;
+      if (removeSource) {
+        currentCanvas.discardActiveObject();
+        currentCanvas.remove(selectedObject);
+        currentCanvas.requestRenderAll();
+        setSelectedCanvasObject(null);
+      }
+    } catch (error) {
+      console.error('Canvas selection copy failed', error);
+      toast.error('The selected canvas object could not be copied.');
+    }
+  }, [fabricRef, selectedCanvasObject]);
+
+  const handlePasteSelection = useCallback(async () => {
+    const currentCanvas = fabricRef.current;
+    const sourceObject = clipboardObject;
+    if (!currentCanvas || !sourceObject) return;
+    const targetDocumentId = activeDocumentIdRef.current;
+
+    try {
+      const pastedObject = await sourceObject.clone(CANVAS_OBJECT_PROPERTIES);
+      if (
+        fabricRef.current !== currentCanvas ||
+        activeDocumentIdRef.current !== targetDocumentId
+      ) return;
+      clipboardPasteCountRef.current += 1;
+      const offset = clipboardPasteCountRef.current * 12;
+      pastedObject.set({
+        left: (pastedObject.left ?? 0) + offset,
+        top: (pastedObject.top ?? 0) + offset,
+      });
+      currentCanvas.add(pastedObject);
+      currentCanvas.setActiveObject(pastedObject);
+      currentCanvas.requestRenderAll();
+      setSelectedCanvasObject(pastedObject);
+    } catch (error) {
+      console.error('Canvas selection paste failed', error);
+      toast.error('The copied canvas object could not be pasted.');
+    }
+  }, [clipboardObject, fabricRef]);
 
   useEffect(() => {
     if (!yImage) {
@@ -332,9 +431,10 @@ const ImageEditor: React.FC = () => {
       };
 
       const handleSelection = () => {
-        const activeObject = c.getActiveObjects()[0];
+        const activeObject = c.getActiveObject();
         const layerIndex = activeObject ? c.getObjects().indexOf(activeObject) : -1;
         setSelectedLayer(layerIndex !== -1 ? layerIndex : null);
+        setSelectedCanvasObject(activeObject ?? null);
       };
 
       c.on('object:modified', handleMutation);
@@ -397,7 +497,10 @@ const ImageEditor: React.FC = () => {
       });
       c.on('selection:created', handleSelection);
       c.on('selection:updated', handleSelection);
-      c.on('selection:cleared', () => setSelectedLayer(null));
+      c.on('selection:cleared', () => {
+        setSelectedLayer(null);
+        setSelectedCanvasObject(null);
+      });
 
       // Wheel Zoom centered at cursor
       c.on('mouse:wheel', (opt: any) => {
@@ -681,16 +784,18 @@ const ImageEditor: React.FC = () => {
   useEffect(() => {
     if (!canvas) return;
 
+    const currentDocumentId = getActiveImageDocumentId(yImage);
     const revision = ++canvasRestoreRevisionRef.current;
     let active = true;
     const savedCanvasData = yImage?.get('canvasData');
     const savedDocumentBounds = yImage?.get('documentBounds');
     setCanvasStateReady(false);
     setSelectedLayer(null);
+    setSelectedCanvasObject(null);
     activeImageDataRef.current = undefined;
     activeImagePreviewRef.current = undefined;
     imageLoadRevisionRef.current += 1;
-    resetHistory();
+    selectHistoryDocument(currentDocumentId);
     isRestoringCanvasRef.current = true;
     cancelCanvasPointerInteractionsRef.current?.(false);
 
@@ -732,6 +837,7 @@ const ImageEditor: React.FC = () => {
         setDocumentBounds(explicitBounds);
         setContentBounds(bounds);
         setSelectedLayer(null);
+        setSelectedCanvasObject(null);
         fitCanvasToBounds(explicitBounds ?? bounds ?? DEFAULT_DOCUMENT_BOUNDS);
         pushSnapshot();
         setCanvasStateReady(true);
@@ -748,6 +854,7 @@ const ImageEditor: React.FC = () => {
         setDocumentBounds(explicitBounds);
         setContentBounds(null);
         setSelectedLayer(null);
+        setSelectedCanvasObject(null);
         fitCanvasToBounds(explicitBounds ?? DEFAULT_DOCUMENT_BOUNDS);
         pushSnapshot();
         toast.error('Saved canvas data could not be restored; the canvas was cleared.');
@@ -769,8 +876,9 @@ const ImageEditor: React.FC = () => {
     canvas,
     enqueueCanvasRestore,
     yImage,
+    activeDocumentId,
     fitCanvasToBounds,
-    resetHistory,
+    selectHistoryDocument,
     pushSnapshot,
     fabricRef,
   ]);
@@ -838,6 +946,44 @@ const ImageEditor: React.FC = () => {
       window.removeEventListener('blur', handleWindowBlur);
     };
   }, []);
+
+  useEffect(() => {
+    const handleClipboardShortcut = (event: KeyboardEvent) => {
+      if (
+        (!event.ctrlKey && !event.metaKey) ||
+        event.altKey ||
+        event.shiftKey ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        isKeyboardInteractiveTarget(event.target)
+      ) return;
+
+      const key = event.key.toLowerCase();
+      if (key === 'c' && selectedCanvasObject) {
+        event.preventDefault();
+        void handleCopySelection();
+      } else if (key === 'x' && selectedCanvasObject) {
+        event.preventDefault();
+        void handleCopySelection(true);
+      } else if (key === 'v' && clipboardObject) {
+        event.preventDefault();
+        void handlePasteSelection();
+      }
+    };
+    window.addEventListener('keydown', handleClipboardShortcut);
+    return () => window.removeEventListener('keydown', handleClipboardShortcut);
+  }, [
+    clipboardObject,
+    handleCopySelection,
+    handlePasteSelection,
+    selectedCanvasObject,
+  ]);
+
+  useEffect(() => {
+    setClipboardObject(null);
+    setSelectedCanvasObject(null);
+    clipboardPasteCountRef.current = 0;
+  }, [yImage]);
 
   useEffect(() => registerEditorHistory({
     canUndo: () => canUndo,
@@ -1076,8 +1222,18 @@ const ImageEditor: React.FC = () => {
                   onDocumentBoundsChange={handleDocumentBoundsChange}
                   onGenerationBoundsChange={handleGenerationBoundsChange}
                   onLayerSelect={layer => {
-                    if (layer) setSelectedLayer(parseInt(layer.id.replace('layer-', ''), 10));
-                    else setSelectedLayer(null);
+                    const layerIndex = layer
+                      ? parseInt(layer.id.replace('layer-', ''), 10)
+                      : -1;
+                    const selectedObject = layerIndex >= 0
+                      ? canvas?.getObjects()[layerIndex] ?? null
+                      : null;
+                    if (selectedObject) {
+                      canvas?.setActiveObject(selectedObject);
+                      canvas?.requestRenderAll();
+                    }
+                    setSelectedLayer(selectedObject ? layerIndex : null);
+                    setSelectedCanvasObject(selectedObject);
                   }}
                 />
               </div>
@@ -1089,6 +1245,33 @@ const ImageEditor: React.FC = () => {
             icon: ImageIcon,
             content: (
               <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-studio-background">
+                {imageDocumentTabs.length > 1 && (
+                  <div
+                    role="tablist"
+                    aria-label="Open image documents"
+                    className="flex min-h-9 shrink-0 items-center gap-1 overflow-x-auto border-b border-studio-border bg-studio-panel px-2"
+                  >
+                    {imageDocumentTabs.map(document => (
+                      <button
+                        key={document.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={document.id === activeDocumentId}
+                        title={document.sourceReference
+                          ? `${document.name} · Project reference`
+                          : document.name}
+                        onClick={() => handleActivateDocument(document.id)}
+                        className={`max-w-48 shrink-0 truncate rounded-t px-2 py-1 text-[10px] ${
+                          document.id === activeDocumentId
+                            ? 'border-b-2 border-studio-accent text-studio-text'
+                            : 'text-studio-text-dim hover:bg-studio-hover hover:text-studio-text'
+                        }`}
+                      >
+                        {document.name}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <div className="z-10 flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-studio-border bg-studio-header px-3 py-1 shadow-sm">
                   <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                     <button
@@ -1110,6 +1293,37 @@ const ImageEditor: React.FC = () => {
                       title="Redo (Ctrl/Cmd+Y or Ctrl/Cmd+Shift+Z)"
                     >
                       <Redo2 size={15} />
+                    </button>
+                    <div className="mx-1 h-5 w-px bg-studio-border" />
+                    <button
+                      type="button"
+                      onClick={() => void handleCopySelection()}
+                      disabled={!selectedCanvasObject}
+                      className="rounded p-1.5 text-studio-text hover:bg-studio-hover disabled:opacity-30 transition-all"
+                      aria-label="Copy selected object"
+                      title="Copy selected object (Ctrl/Cmd+C)"
+                    >
+                      <Copy size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopySelection(true)}
+                      disabled={!selectedCanvasObject}
+                      className="rounded p-1.5 text-studio-text hover:bg-studio-hover disabled:opacity-30 transition-all"
+                      aria-label="Cut selected object"
+                      title="Cut selected object (Ctrl/Cmd+X)"
+                    >
+                      <Scissors size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handlePasteSelection()}
+                      disabled={!clipboardObject || !canvasStateReady}
+                      className="rounded p-1.5 text-studio-text hover:bg-studio-hover disabled:opacity-30 transition-all"
+                      aria-label="Paste copied object"
+                      title="Paste copied object (Ctrl/Cmd+V)"
+                    >
+                      <ClipboardPaste size={14} />
                     </button>
                     <div className="mx-1 h-5 w-px bg-studio-border" />
                     <button

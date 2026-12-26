@@ -8,7 +8,6 @@ import {
   Sliders,
   Music,
   Activity,
-  Sparkles,
   Maximize2,
   Minimize2,
   Undo2,
@@ -62,7 +61,10 @@ import AudioLayersManager from './AudioLayersManager';
 import TrackEffectsInspector from './TrackEffectsInspector';
 import PianoRoll from './PianoRoll';
 import WaveformDisplay from './WaveformDisplay';
-import AiSongRecreator from './AiSongRecreator';
+import {
+  registerAudioAiToolsSession,
+  updateAudioAiToolsSession,
+} from './audioAiToolsSession';
 import './audio-editor.css';
 
 const DEFAULT_AUDIO_EDITOR_LAYOUT: DockLayoutNode = {
@@ -143,8 +145,8 @@ const AudioMixer: React.FC = () => {
   // Layout View Tabs
   const [workspaceView, setWorkspaceView] = useState<'arranger' | 'mixer'>('arranger');
   const [activeBottomTab, setActiveBottomTab] = useState<'piano-roll' | 'automation' | 'fx' | 'song-fx' | 'waveform'>('piano-roll');
-  const [showAiDrawer, setShowAiDrawer] = useState<boolean>(false);
   const [isFocusMode, setIsFocusMode] = useState<boolean>(false);
+  const audioAiToolsSessionOwner = useRef(Symbol('audio-ai-tools-session')).current;
 
   // Web Audio Engine Hook
   const {
@@ -261,6 +263,12 @@ const AudioMixer: React.FC = () => {
       if (newZones) audio.set('zones', newZones);
     });
   }, [transactAudioEdit]);
+
+  const handleAiUpdateLayers = useCallback((nextLayers: AudioTrackLayer[]) => {
+    const normalizedLayers = normalizeLayersMidiNotes(nextLayers, zones);
+    setLayers(normalizedLayers);
+    syncToYjs(normalizedLayers);
+  }, [zones, syncToYjs]);
 
   // Sync Yjs to local state on external changes
   useEffect(() => {
@@ -542,11 +550,11 @@ const AudioMixer: React.FC = () => {
     transactAudioEdit(audio => audio.set('masterFx', nextFx));
   };
 
-  const handleBpmChange = (nextBpm: number) => {
+  const handleBpmChange = useCallback((nextBpm: number) => {
     setBpm(nextBpm);
     Tone.getTransport().bpm.value = nextBpm;
     transactAudioEdit(audio => audio.set('bpm', nextBpm));
-  };
+  }, [transactAudioEdit]);
 
   const handleSongKeyChange = (key: string) => {
     setSongKey(key);
@@ -558,14 +566,49 @@ const AudioMixer: React.FC = () => {
     transactAudioEdit(audio => audio.set('scale', scale));
   };
 
-  const handleSongTonalContextChange = (key: string, scale: string) => {
+  const handleSongTonalContextChange = useCallback((key: string, scale: string) => {
     setSongKey(key);
     setScale(scale);
     transactAudioEdit(audio => {
       audio.set('key', key);
       audio.set('scale', scale);
     });
-  };
+  }, [transactAudioEdit]);
+
+  useEffect(() => registerAudioAiToolsSession(audioAiToolsSessionOwner), [
+    audioAiToolsSessionOwner,
+  ]);
+
+  useEffect(() => {
+    updateAudioAiToolsSession(audioAiToolsSessionOwner, {
+      layers,
+      zones,
+      selectedLayerIds,
+      selectionRange,
+      songKey,
+      songScale,
+      bpm,
+      activeLayerId,
+      activeZoneId,
+      onUpdateLayers: handleAiUpdateLayers,
+      onKeyChange: handleSongTonalContextChange,
+      onBpmChange: handleBpmChange,
+    });
+  }, [
+    audioAiToolsSessionOwner,
+    layers,
+    zones,
+    selectedLayerIds,
+    selectionRange,
+    songKey,
+    songScale,
+    bpm,
+    activeLayerId,
+    activeZoneId,
+    handleAiUpdateLayers,
+    handleSongTonalContextChange,
+    handleBpmChange,
+  ]);
 
   return (
     <div className={`flex h-full w-full flex-col select-none overflow-hidden bg-studio-background text-studio-text ${isFocusMode ? 'fixed inset-0 z-50' : ''}`}>
@@ -728,21 +771,6 @@ const AudioMixer: React.FC = () => {
             ]}
           />
 
-          {/* AI Co-Producer Drawer Button */}
-          <button
-            type="button"
-            onClick={() => setShowAiDrawer(!showAiDrawer)}
-            aria-label={t('editor.openMidiTemplates')}
-            title={t('editor.openMidiTemplates')}
-            className={`flex items-center gap-1.5 rounded-lg border px-2 py-1 text-xs font-bold transition-all ${
-              showAiDrawer
-                ? 'bg-studio-accent-orange text-white border-studio-accent-orange shadow-md'
-                : 'bg-studio-panel border-studio-border text-studio-text-dim hover:text-studio-text hover:border-studio-accent'
-            }`}
-          >
-            <Sparkles size={13} />
-          </button>
-
           {/* Focus Mode Toggle */}
           <button
             type="button"
@@ -754,30 +782,6 @@ const AudioMixer: React.FC = () => {
           </button>
         </div>
       </div>
-
-      {/* AI CO-PRODUCER COLLAPSIBLE DRAWER */}
-      {showAiDrawer && (
-        <div className="animate-in slide-in-from-top border-b border-studio-border bg-studio-panel p-2 duration-200">
-          <AiSongRecreator
-            layers={layers}
-            zones={zones}
-            selectedLayerIds={selectedLayerIds}
-            selectionRange={selectionRange}
-            songKey={songKey}
-            songScale={songScale}
-            bpm={bpm}
-            activeLayerId={activeLayerId}
-            activeZoneId={activeZoneId}
-            onUpdateLayers={nextLayers => {
-              const normalizedLayers = normalizeLayersMidiNotes(nextLayers, zones);
-              setLayers(normalizedLayers);
-              syncToYjs(normalizedLayers);
-            }}
-            onKeyChange={handleSongTonalContextChange}
-            onBpmChange={handleBpmChange}
-          />
-        </div>
-      )}
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <DockWorkspace

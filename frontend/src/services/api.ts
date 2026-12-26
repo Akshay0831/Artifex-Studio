@@ -6,7 +6,9 @@ import type {
   AssetPipelineProjectState,
   CandidateDecisionRequest,
   CandidateValidationRequest,
+  ComfyCheckpointList,
   ExtractedReferencePalette,
+  GenerationProviderInfo,
   GenerationRequest,
   GenerationResponse,
   ImageGenerationResult,
@@ -145,6 +147,8 @@ export const enhancedApi = {
 // Art API
 export const artApi = {
   getHealth: () => api.get('/api/art/health'),
+  getGenerationProviders: () => api.get<GenerationProviderInfo[]>('/api/art/providers'),
+  getComfyCheckpoints: () => api.get<ComfyCheckpointList>('/api/art/comfy/checkpoints'),
   generateImage: (data: ArtGenerationRequest) =>
     api.post<ImageGenerationResult>('/api/art/generate', data),
   inpaintImage: (data: { base_image: string; mask_image: string; prompt: string; seed?: number; config?: any }) =>
@@ -308,6 +312,15 @@ export const projectsApi = {
   getReference: async (projectId: string, referenceId: string) =>
     (await projectsClient.get<ProjectReference>(
       `/api/projects/${projectId}/references/${referenceId}`,
+    )).data,
+  updateReferenceRole: async (
+    projectId: string,
+    referenceId: string,
+    role: ReferenceRole | null,
+  ) =>
+    (await projectsClient.patch<ProjectReference>(
+      `/api/projects/${projectId}/references/${referenceId}`,
+      { role },
     )).data,
   getReferenceContent: async (projectId: string, referenceId: string) =>
     (await projectsClient.get<Blob>(

@@ -97,6 +97,22 @@ export interface LocalModelDiscoveryResponse {
   models: LocalModelOption[]
 }
 
+export type GenerationCapabilityId =
+  | 'image_generation'
+  | 'batch_image_generation'
+  | 'image_selection'
+
+export interface GenerationProviderInfo {
+  provider_id: string
+  capabilities: GenerationCapabilityId[]
+}
+
+export interface ComfyCheckpointList {
+  checkpoints: string[]
+  default_checkpoint: string | null
+  proxy_ready: boolean
+}
+
 export type ReferenceRole = 'style' | 'composition' | 'subject' | 'palette'
 export type PaletteMode = 'off' | 'extract' | 'fixed' | 'maximum'
 
@@ -190,6 +206,41 @@ export type AssetChannelRole =
   | 'normal'
   | 'alpha'
 
+export interface ProviderRecipeV1 {
+  schema_version: 1;
+  recipe_id: string;
+  provider_id: string;
+  capability_id: string;
+  api_contract_version: string;
+  workflow_hash: string;
+  required_custom_nodes: Array<{ node_id: string; version: string }>;
+  model_hash: string;
+  lora: {
+    adapter_id: string;
+    adapter_hash: string;
+    strength: number;
+  } | null;
+  input_mapping: Record<string, string>;
+  output_mapping: Record<string, string>;
+  hardware_profile: string;
+  quality_tier: 'minimal' | 'low' | 'medium' | 'high' | 'ultra';
+  timeout_seconds: number;
+  retry_count: number;
+  cancellation_policy: 'cancel' | 'wait' | 'fail';
+  idempotency_policy: 'none' | 'caller' | 'provider';
+  seed_policy: {
+    mode: 'fixed' | 'random' | 'derived';
+    fixed_seed?: number | null;
+  };
+  dimensions: {
+    native_width: number;
+    native_height: number;
+    pixel_size: number;
+    render_scale: number;
+  };
+  channel_requirements: AssetChannelRole[];
+}
+
 export interface CandidateValidationCheck {
   check_id:
     | 'candidate_configuration'
@@ -250,7 +301,7 @@ export interface AssetPipelineProjectState {
   variant_set?: Record<string, unknown> | null;
   channel_profile?: Record<string, unknown> | null;
   palette?: Record<string, unknown> | null;
-  provider_recipes?: Array<Record<string, unknown>>;
+  provider_recipes: ProviderRecipeV1[];
   review_state?: AssetReviewState | null;
 }
 

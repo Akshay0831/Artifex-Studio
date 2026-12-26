@@ -116,7 +116,10 @@ const ChatPanel: React.FC<ChatPanelProps> = ({ activeExtension, onProposalAdded 
                     <button className="opacity-0 group-hover:opacity-100 transition-opacity"><RotateCcw size={10} className="text-studio-text-dim hover:text-white" /></button>
                   </div>
                   {item.preview && <img src={item.preview} className="w-full h-12 object-cover rounded border border-white/5" alt="" />}
-                  <TruncatedText text={`"${item.label}"`} className="text-[9px] italic text-studio-text-dim" />
+                  <TruncatedText
+                    text={`"${typeof item.label === 'string' ? item.label : item.prompt ?? ''}"`}
+                    className="text-[9px] italic text-studio-text-dim"
+                  />
                 </div>
               ))}
             </div>

@@ -1,6 +1,6 @@
 import { Image } from 'lucide-react'
 import type { StudioExtension } from '../../core/extensions/registry'
-import { ArtControls } from './ArtControls'
+import { ArtControls, ArtProjectManager } from './ArtControls'
 import ImageEditor from './ImageEditor'
 import en from './locales/en.json'
 import es from './locales/es.json'
@@ -16,7 +16,8 @@ export const artExtension: StudioExtension = {
   },
   icon: Image,
   primaryView: ImageEditor,
-  sidebarControls: ArtControls,
+  sidebarControls: ArtProjectManager,
+  aiToolsPanel: ArtControls,
   stateKey: 'image',
   initialState: {
     steps: 20,

@@ -11,6 +11,7 @@ from typing import Dict, Any, List, Optional
 from dataclasses import dataclass, field
 import redis
 from aiocache import cached
+from config.config import settings
 
 logger = logging.getLogger("studio.backend.caching")
 
@@ -47,8 +48,8 @@ class CacheManager:
     def __init__(self, config: Optional[Dict[str, Any]] = None):
         self.config = config if config is not None else {
             "local_cache_size": 1000,
-            "redis_enabled": True,
-            "redis_url": "redis://localhost:6379",
+            "redis_enabled": settings.CACHE_REDIS_ENABLED,
+            "redis_url": settings.CACHE_REDIS_URL,
             "cache_ttl": 3600,  # 1 hour
             "cache_prefix": "studio:"
         }
@@ -60,7 +61,7 @@ class CacheManager:
         
         # Redis cache
         self.redis_cache = None
-        if self.config.get("redis_enabled", True):
+        if self.config.get("redis_enabled", False):
             try:
                 self.redis_cache = redis.from_url(self.config.get("redis_url", "redis://localhost:6379"))
                 self.redis_cache.ping()
@@ -68,6 +69,8 @@ class CacheManager:
             except Exception as e:
                 logger.warning(f"Redis connection failed: {e}")
                 self.redis_cache = None
+        else:
+            logger.info("Redis cache disabled; using the local cache")
         
         # Cache statistics
         self.stats = CacheStats()

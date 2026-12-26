@@ -274,11 +274,12 @@ export const AudioLayersManager: React.FC<AudioLayersManagerProps> = ({
             <button
               type="button"
               onClick={onAddZone}
-              className="flex items-center gap-1 rounded border border-dashed border-studio-border/60 px-1.5 py-0.5 text-[10px] text-studio-text-dim transition-colors hover:border-studio-accent hover:text-studio-text"
+              aria-label={t('editor.addSongSection')}
               title={t('editor.addSongSectionTooltip')}
+              className="inline-flex h-7 shrink-0 items-center justify-center gap-1 rounded border border-dashed border-studio-border/60 px-1.5 text-[9px] text-studio-text-dim transition-colors hover:border-studio-accent hover:text-studio-text"
             >
-              <Plus size={11} />
-              <span>{t('editor.addSongSection')}</span>
+              <Plus size={12} aria-hidden="true" />
+              <span>{t('editor.sectionLabel')}</span>
             </button>
           </div>
         </div>

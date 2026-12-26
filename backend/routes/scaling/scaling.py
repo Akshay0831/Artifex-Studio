@@ -12,6 +12,7 @@ import logging
 from utils.profiling.advanced_profiler import profiler
 from utils.scaling.horizontal_scaling import scaler, InstanceInfo, ScalingConfig
 from utils.caching.cache_manager import cache_manager
+from config.config import settings
 from utils.queue.queue_processor import queue_processor, TaskPriority
 from utils.resource_allocation.smart_allocator import resource_allocator, ResourceRequirement
 
@@ -51,7 +52,7 @@ class ScalingConfigRequest(BaseModel):
 
 class CacheConfigRequest(BaseModel):
     local_cache_size: int = 1000
-    redis_enabled: bool = True
+    redis_enabled: bool = settings.CACHE_REDIS_ENABLED
     cache_ttl: int = 3600
 
 class QueueConfigRequest(BaseModel):

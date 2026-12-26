@@ -43,6 +43,9 @@ class ProjectRequest(BaseModel):
     tags: List[str] = Field(default_factory=list)
     config: Dict[str, Any] = Field(default_factory=dict)
 
+class ReferenceRoleUpdateRequest(BaseModel):
+    role: Optional[Literal["style", "composition", "subject", "palette"]] = Field(...)
+
 class ProjectResponse(BaseModel):
     id: str
     name: str
@@ -394,6 +397,26 @@ async def get_reference(project_id: str, reference_id: str):
         raise HTTPException(status_code=404, detail="Project not found") from error
     except ReferenceNotFoundError as error:
         raise HTTPException(status_code=404, detail="Reference not found") from error
+
+
+@router.patch("/{project_id}/references/{reference_id}")
+async def update_reference_role(
+    project_id: str,
+    reference_id: str,
+    request: ReferenceRoleUpdateRequest,
+):
+    try:
+        return project_asset_service.update_reference_role(
+            project_id,
+            reference_id,
+            request.role,
+        )
+    except ProjectNotFoundError as error:
+        raise HTTPException(status_code=404, detail="Project not found") from error
+    except ReferenceNotFoundError as error:
+        raise HTTPException(status_code=404, detail="Reference not found") from error
+    except UnsupportedReferenceError as error:
+        raise HTTPException(status_code=415, detail=str(error)) from error
 
 
 @router.get("/{project_id}/references/{reference_id}/content")

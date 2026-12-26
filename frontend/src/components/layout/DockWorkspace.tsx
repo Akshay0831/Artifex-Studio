@@ -23,6 +23,11 @@ export interface DockWorkspacePanel {
   icon: React.ComponentType<{ size?: string | number; className?: string }>
   content: React.ReactNode
   attentionKey?: string | number
+  insertAfter?: {
+    panelId: string
+    axis: DockAxis
+    ratio?: number
+  }
 }
 
 type DockTreeNode =
@@ -132,11 +137,41 @@ function appendMissingPanels(
   panels.forEach(panel => {
     if (assignedPanelIds.has(panel.id)) return
     const leaf = createPanelNode(panel.id)
-    nextRoot = nextRoot
-      ? createSplitNode(nextRoot, leaf, 'horizontal', 0.8)
-      : leaf
+    const anchor = panel.insertAfter
+    if (nextRoot && anchor && containsPanel(nextRoot, anchor.panelId)) {
+      nextRoot = insertPanelAfter(
+        nextRoot,
+        anchor.panelId,
+        leaf,
+        anchor.axis,
+        anchor.ratio ?? 0.5,
+      )
+    } else {
+      nextRoot = nextRoot
+        ? createSplitNode(nextRoot, leaf, 'horizontal', 0.8)
+        : leaf
+    }
   })
   return nextRoot
+}
+
+function insertPanelAfter(
+  node: DockTreeNode,
+  panelId: string,
+  panel: DockTreeNode,
+  axis: DockAxis,
+  ratio: number,
+): DockTreeNode {
+  if (node.kind === 'panel') {
+    return node.panelId === panelId
+      ? createSplitNode(node, panel, axis, ratio)
+      : node
+  }
+  return {
+    ...node,
+    first: insertPanelAfter(node.first, panelId, panel, axis, ratio),
+    second: insertPanelAfter(node.second, panelId, panel, axis, ratio),
+  }
 }
 
 function normalizeRegisteredTree(

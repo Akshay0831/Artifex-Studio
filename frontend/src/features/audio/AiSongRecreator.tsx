@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Activity, Music, Wand2, GitMerge, Sparkles } from 'lucide-react';
+import { Activity, ChevronDown, GitMerge, Info, Music, Sparkles, Wand2 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import {
   AudioTrackLayer,
@@ -19,7 +19,7 @@ import { ApiErrorHandler } from '../../utils/apiErrorHandler';
 import { StudioNativeSelect } from '../../core/ui/Controls';
 import { useTranslation } from 'react-i18next';
 
-interface AiSongRecreatorProps {
+export interface AiSongRecreatorProps {
   layers: AudioTrackLayer[];
   zones: SongZone[];
   selectedLayerIds: string[];
@@ -645,46 +645,49 @@ export const AiSongRecreator: React.FC<AiSongRecreatorProps> = ({
   };
 
   return (
-    <div className="flex flex-col gap-2.5 rounded-xl border border-studio-border/70 bg-studio-panel-darker p-3 text-studio-text shadow-xl">
-      <label className="flex items-center justify-between gap-2 text-[10px] text-studio-text-dim">
+    <div className="flex min-w-0 flex-col gap-1.5 text-studio-text">
+      <label className="flex min-w-0 items-center justify-between gap-1.5 text-[9px] text-studio-text-dim">
         <span>{t('editor.aiEdit.applyMode')}</span>
         <StudioNativeSelect
           value={generatedNoteMode}
           onChange={event => setGeneratedNoteMode(event.target.value as GeneratedNoteMode)}
-          className="min-w-0 px-2 py-1 text-xs"
+          className="w-auto max-w-[60%] min-w-0 px-1.5 py-1 text-[10px]"
           title={t('editor.aiEdit.applyModeTooltip')}
         >
-          <option value="add">{t('editor.aiEdit.addNotes')}</option>
-          <option value="replace">{t('editor.aiEdit.replaceRange')}</option>
+          <option value="add">{t('editor.aiEdit.addNotesShort')}</option>
+          <option value="replace">{t('editor.aiEdit.replaceRangeShort')}</option>
         </StudioNativeSelect>
       </label>
 
-      <details open className="rounded-lg border border-studio-accent/30 bg-studio-panel p-2.5">
-        <summary className="flex cursor-pointer list-none items-center gap-2 text-xs font-bold text-studio-accent">
-          <Sparkles size={14} />
-          <span>{t('editor.aiEdit.title')}</span>
+      <details open className="min-w-0 rounded border border-studio-border/60 bg-black/10">
+        <summary className="flex min-w-0 cursor-pointer list-none items-center gap-1.5 px-1.5 py-1 text-[10px] font-semibold text-studio-accent">
+          <Sparkles size={12} aria-hidden="true" />
+          <span title={t('editor.aiEdit.title')} className="min-w-0 flex-1 truncate">
+            {t('editor.aiEdit.titleShort')}
+          </span>
           {hasActiveZone && (
-            <span className="ml-auto text-[10px] font-normal text-studio-text-dim">
+            <span className="min-w-0 max-w-[55%] truncate text-[9px] font-normal text-studio-text-dim">
               {t('editor.aiEdit.range', {
-              section: activeZone.name,
-              start: selectionRange.startStep + 1,
-              end: selectionRange.endStep + 1,
+                section: activeZone.name,
+                start: selectionRange.startStep + 1,
+                end: selectionRange.endStep + 1,
               })}
             </span>
           )}
+          <ChevronDown size={12} aria-hidden="true" />
         </summary>
-        <div className="mt-2 grid gap-2">
+        <div className="grid gap-1.5 border-t border-studio-border/50 p-1.5">
           {!hasActiveZone && (
-            <div className="text-[10px] text-amber-300">{t('editor.aiEdit.chooseSection')}</div>
+            <div className="text-[9px] text-amber-300">{t('editor.aiEdit.chooseSection')}</div>
           )}
-          <label className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-2 text-[10px] text-studio-text-dim">
+          <label className="grid min-w-0 gap-0.5 text-[9px] text-studio-text-dim">
             <span>{t('editor.aiEdit.profile')}</span>
             <StudioNativeSelect
               value={selectedProfile?.id ?? ''}
               onChange={event => {
                 if (event.target.value) setCurrentProfile(event.target.value);
               }}
-              className="min-w-0 px-2 py-1 text-xs"
+              className="w-full min-w-0 px-1.5 py-1 text-[10px]"
             >
               <option value="">{t('editor.aiEdit.selectProfile')}</option>
               {localProfiles.map(profile => (
@@ -693,14 +696,17 @@ export const AiSongRecreator: React.FC<AiSongRecreatorProps> = ({
             </StudioNativeSelect>
           </label>
           {selectedProfile && (
-            <div className="text-[10px] text-studio-text-dim">
+            <div
+              className="truncate text-[9px] text-studio-text-dim"
+              title={`${selectedProfile.api_type} · ${selectedModel || t('editor.aiEdit.noTextModel')}`}
+            >
               {selectedProfile.api_type} · {selectedModel || t('editor.aiEdit.noTextModel')}
             </div>
           )}
           {selectedLayerIds.length === 0 && (
-            <div className="text-[10px] text-amber-300">{t('editor.aiEdit.selectTracks')}</div>
+            <div className="text-[9px] text-amber-300">{t('editor.aiEdit.selectTracks')}</div>
           )}
-          <label className="grid gap-1 text-[10px] text-studio-text-dim">
+          <label className="grid gap-0.5 text-[9px] text-studio-text-dim">
             <span>{t('editor.aiEdit.prompt')}</span>
             <textarea
               value={editPrompt}
@@ -708,107 +714,125 @@ export const AiSongRecreator: React.FC<AiSongRecreatorProps> = ({
               rows={2}
               maxLength={2000}
               placeholder={t('editor.aiEdit.promptPlaceholder')}
-              className="min-h-14 resize-y rounded border border-studio-border bg-studio-background px-2 py-1.5 text-xs text-studio-text outline-none focus:border-studio-accent"
+              className="h-12 min-h-0 resize-none rounded border border-studio-border bg-studio-background px-1.5 py-1 text-[10px] text-studio-text outline-none focus:border-studio-accent"
             />
           </label>
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[10px] text-studio-text-dim">
-              {t('editor.aiEdit.scopeDescription')}
+          <div className="flex items-center justify-end gap-1.5">
+            <span
+              title={t('editor.aiEdit.scopeDescription')}
+              aria-label={t('editor.aiEdit.scopeDescription')}
+              role="img"
+              className="text-studio-text-dim"
+            >
+              <Info size={13} aria-hidden="true" />
             </span>
             <button
               type="button"
               disabled={!hasActiveZone || isGenerating || !selectedProfile || !selectedModel || !editPrompt.trim() || selectedLayerIds.length === 0}
               onClick={() => void handleAiEdit()}
-              className="flex shrink-0 items-center gap-1.5 rounded bg-studio-accent px-2.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-studio-accent/90 disabled:cursor-not-allowed disabled:opacity-40"
+              className="flex min-w-0 items-center gap-1 rounded bg-studio-accent px-2 py-1 text-[10px] font-semibold text-white transition-colors hover:bg-studio-accent/90 disabled:cursor-not-allowed disabled:opacity-40"
               title={t('editor.aiEdit.applyTooltip')}
             >
-              {isGenerating ? <Activity size={13} className="animate-pulse" /> : <Sparkles size={13} />}
-              {isGenerating ? t('editor.aiEdit.generating') : t('editor.aiEdit.apply')}
+              {isGenerating ? <Activity size={12} className="animate-pulse" /> : <Sparkles size={12} />}
+              <span className="truncate">{isGenerating ? t('editor.aiEdit.generating') : t('editor.aiEdit.apply')}</span>
             </button>
           </div>
         </div>
       </details>
 
-      {/* Title */}
-      <div className="flex items-center justify-between pb-1.5 border-b border-studio-border/50">
-        <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-studio-accent">
-          <Music size={14} />
-          <span>{t('editor.patternTools.title')}</span>
-        </div>
-        <span className="text-[9px] font-mono bg-studio-accent/20 text-studio-accent px-1.5 py-0.5 rounded border border-studio-accent/30">
-          {t('editor.patternTools.localOnly')}
-        </span>
-      </div>
+      <details className="min-w-0 rounded border border-studio-border/60 bg-black/10">
+        <summary className="flex min-w-0 cursor-pointer list-none items-center gap-1.5 px-1.5 py-1 text-[10px] font-semibold text-studio-text">
+          <Music size={12} aria-hidden="true" />
+          <span title={t('editor.patternTools.title')} className="min-w-0 flex-1 truncate">
+            {t('editor.patternTools.title')}
+          </span>
+          <span
+            title={`${t('editor.patternTools.localOnly')}. ${t('editor.patternTools.description')}`}
+            aria-label={t('editor.patternTools.localOnly')}
+            role="img"
+            className="text-studio-text-dim"
+          >
+            <Info size={12} aria-hidden="true" />
+          </span>
+          <ChevronDown size={12} aria-hidden="true" />
+        </summary>
+        <div className="grid gap-1.5 border-t border-studio-border/50 p-1.5">
+          <span className="text-[9px] font-bold uppercase text-studio-text-dim">
+            {t('editor.patternTools.templateLabel')}
+          </span>
+          <div
+            role="group"
+            aria-label={t('editor.patternTools.templateLabel')}
+            className="grid grid-cols-2 gap-1"
+          >
+            {[
+              { id: 'synthwave', name: t('editor.patternTools.styles.synthwave'), bpm: 124, key: 'D', scale: 'Minor' },
+              { id: 'lofi', name: t('editor.patternTools.styles.lofi'), bpm: 85, key: 'C', scale: 'Major' },
+              { id: 'edm', name: t('editor.patternTools.styles.edm'), bpm: 128, key: 'F', scale: 'Minor' },
+              { id: 'rock', name: t('editor.patternTools.styles.rock'), bpm: 118, key: 'G', scale: 'Major' },
+            ].map(genre => {
+              const isSelected = bpm === genre.bpm && songKey === genre.key && songScale === genre.scale;
+              return (
+                <button
+                  key={genre.id}
+                  type="button"
+                  aria-pressed={isSelected}
+                  title={`${genre.name}. ${t('editor.patternTools.templateTooltip')}`}
+                  onClick={() => {
+                    onBpmChange(genre.bpm);
+                    onKeyChange(genre.key, genre.scale);
+                  }}
+                  className={`min-w-0 truncate rounded border px-1.5 py-1 text-[9px] font-bold transition-colors ${
+                    isSelected
+                      ? 'border-studio-accent bg-studio-accent text-white'
+                      : 'border-studio-border bg-studio-panel text-studio-text-dim hover:text-studio-text'
+                  }`}
+                >
+                  {genre.name}
+                </button>
+              );
+            })}
+          </div>
 
-      <p className="text-[10px] text-studio-text-dim">
-        {t('editor.patternTools.description')}
-      </p>
-
-      {/* Musical template selectors */}
-      <div className="flex items-center gap-2">
-        <span className="text-[10px] text-studio-text-dim uppercase font-bold">{t('editor.patternTools.templateLabel')}</span>
-        <div className="flex gap-1 flex-1 overflow-x-auto">
-          {[
-            { id: 'synthwave', name: t('editor.patternTools.styles.synthwave'), bpm: 124, key: 'D', scale: 'Minor' },
-            { id: 'lofi', name: t('editor.patternTools.styles.lofi'), bpm: 85, key: 'C', scale: 'Major' },
-            { id: 'edm', name: t('editor.patternTools.styles.edm'), bpm: 128, key: 'F', scale: 'Minor' },
-            { id: 'rock', name: t('editor.patternTools.styles.rock'), bpm: 118, key: 'G', scale: 'Major' },
-          ].map(genre => (
+          <div className="grid gap-1">
             <button
-              key={genre.id}
               type="button"
-              title={t('editor.patternTools.templateTooltip')}
-              onClick={() => {
-                onBpmChange(genre.bpm);
-                onKeyChange(genre.key, genre.scale);
-              }}
-              className={`px-2 py-0.5 rounded text-[9px] font-bold border transition-all ${
-                bpm === genre.bpm && songKey === genre.key && songScale === genre.scale
-                  ? 'bg-studio-accent text-white border-studio-accent shadow-sm'
-                  : 'bg-studio-panel border-studio-border text-studio-text-dim hover:text-studio-text'
-              }`}
+              aria-label={t('editor.patternTools.replaceAll')}
+              disabled={!hasActiveZone || layers.length === 0}
+              onClick={handleRecreateSong}
+              title={t('editor.patternTools.replaceAllTooltip')}
+              className="flex min-w-0 items-center gap-1.5 rounded border border-red-500/40 bg-red-500/10 px-2 py-1 text-left text-[9px] font-bold text-red-200 transition-colors hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-40"
             >
-              {genre.name}
+              <Wand2 size={12} aria-hidden="true" />
+              <span>{t('editor.patternTools.replaceAllShort')}</span>
             </button>
-          ))}
+
+            <button
+              type="button"
+              aria-label={t('editor.patternTools.selectedRange')}
+              disabled={!hasActiveZone}
+              onClick={handleGenerateSelectedZone}
+              title={t('editor.patternTools.selectedRangeTooltip')}
+              className="flex min-w-0 items-center gap-1.5 rounded border border-studio-border bg-studio-panel px-2 py-1 text-left text-[9px] font-bold text-studio-text transition-colors hover:border-studio-accent disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <Wand2 size={12} className="shrink-0 text-amber-400" aria-hidden="true" />
+              <span>{t('editor.patternTools.selectedRangeShort')}</span>
+            </button>
+
+            <button
+              type="button"
+              aria-label={t('editor.patternTools.harmonize')}
+              disabled={!hasActiveZone || !melodyLayer || !hasSelectedChordTarget || !hasMelodyInRange}
+              onClick={handleHarmonizeFromMelody}
+              title={t('editor.patternTools.harmonizeTooltip')}
+              className="flex min-w-0 items-center gap-1.5 rounded border border-studio-success/40 bg-studio-success/10 px-2 py-1 text-left text-[9px] font-bold text-studio-success transition-colors hover:border-studio-success disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <GitMerge size={12} className="shrink-0 text-emerald-400" aria-hidden="true" />
+              <span>{t('editor.patternTools.harmonizeShort')}</span>
+            </button>
+          </div>
         </div>
-      </div>
-
-      {/* Action Buttons */}
-      <div className="grid grid-cols-2 gap-2 pt-1">
-        <button
-          type="button"
-          disabled={!hasActiveZone || layers.length === 0}
-          onClick={handleRecreateSong}
-          title={t('editor.patternTools.replaceAllTooltip')}
-          className="flex items-center justify-center gap-1.5 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs font-bold text-red-200 transition-all hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          <Wand2 size={13} />
-          <span>{t('editor.patternTools.replaceAll')}</span>
-        </button>
-
-        <button
-          type="button"
-          disabled={!hasActiveZone}
-          onClick={handleGenerateSelectedZone}
-          title={t('editor.patternTools.selectedRangeTooltip')}
-          className="flex items-center justify-center gap-1.5 rounded-lg border border-studio-border bg-studio-panel px-3 py-2 text-xs font-bold text-studio-text transition-all hover:border-studio-accent hover:bg-studio-panel-hover disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          <Wand2 size={13} className="text-amber-400" />
-          <span>{t('editor.patternTools.selectedRange')}</span>
-        </button>
-
-        <button
-          type="button"
-          disabled={!hasActiveZone || !melodyLayer || !hasSelectedChordTarget || !hasMelodyInRange}
-          onClick={handleHarmonizeFromMelody}
-          className="col-span-2 flex items-center justify-center gap-1.5 rounded-lg border border-studio-success/40 bg-studio-success/10 px-3 py-2 text-xs font-bold text-studio-success transition-all hover:border-studio-success disabled:cursor-not-allowed disabled:opacity-40"
-          title={t('editor.patternTools.harmonizeTooltip')}
-        >
-          <GitMerge size={13} className="text-emerald-400" />
-          <span>{t('editor.patternTools.harmonize')}</span>
-        </button>
-      </div>
+      </details>
     </div>
   );
 };

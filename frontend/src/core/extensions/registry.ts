@@ -20,6 +20,7 @@ export interface StudioExtension {
   icon: ComponentType<{ size?: string | number; className?: string }>
   primaryView: ComponentType
   sidebarControls: ComponentType
+  aiToolsPanel?: ComponentType
   activityPanel?: ComponentType
   stateKey: string
   initialState?: Record<string, unknown>

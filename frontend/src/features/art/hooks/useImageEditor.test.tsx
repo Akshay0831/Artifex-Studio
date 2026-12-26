@@ -1,8 +1,15 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { Canvas } from 'fabric'
 import { toast } from 'react-hot-toast'
+import * as Y from 'yjs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { useImageEditor } from './useImageEditor'
+import {
+  activateImageDocument,
+  getActiveImageDocumentId,
+  getImageDocumentTabs,
+  openImageDocument,
+  useImageEditor,
+} from './useImageEditor'
 
 interface CanvasSnapshot {
   objects: unknown[]
@@ -95,6 +102,28 @@ describe('useImageEditor history restoration', () => {
 
     expect(result.current.canRedo).toBe(false)
     expect(getCanvasSnapshot().revision).toBe('branched')
+  })
+
+  it('keeps undo history separate while switching image documents', async () => {
+    const { result, setCanvasSnapshot, loadFromJSON } = createHarness()
+
+    act(() => {
+      result.current.selectHistoryDocument('reference:armor')
+      setCanvasSnapshot({ objects: [], revision: 'reference-initial' })
+      result.current.pushSnapshot()
+      setCanvasSnapshot({ objects: [{ type: 'Rect' }], revision: 'reference-edited' })
+      result.current.pushSnapshot()
+    })
+    expect(result.current.canUndo).toBe(true)
+
+    act(() => result.current.selectHistoryDocument('canvas'))
+    expect(result.current.canUndo).toBe(true)
+
+    act(() => result.current.undo())
+    await waitFor(() => expect(result.current.canUndo).toBe(false))
+    expect(loadFromJSON).toHaveBeenLastCalledWith(
+      JSON.stringify({ objects: [], revision: 'initial' }),
+    )
   })
 
   it('rolls back a rejected restore and keeps undo retryable', async () => {
@@ -221,5 +250,83 @@ describe('useImageEditor history restoration', () => {
     expect(firstSetupStarted).toBe(false)
     expect(replacementSetupStarted).toBe(true)
     expect(canvas.dispose).toHaveBeenCalledOnce()
+  })
+})
+
+describe('image document tabs', () => {
+  it('persists reference documents and restores their independent canvas state', () => {
+    const yDoc = new Y.Doc()
+    const yImage = yDoc.getMap<unknown>('image')
+    yImage.set('baseImageData', 'original-image')
+    yImage.set('canvasData', 'original-canvas')
+    yImage.set('documentBounds', { left: 1, top: 2, width: 320, height: 240 })
+
+    const referenceDocument = {
+      id: 'reference:project-a:file-a',
+      name: 'armor.png',
+      sourceReference: { projectId: 'project-a', referenceId: 'file-a' },
+      baseImageData: 'reference-image',
+    }
+
+    expect(openImageDocument(yImage, referenceDocument)).toBe(true)
+    expect(getActiveImageDocumentId(yImage)).toBe(referenceDocument.id)
+    expect(getImageDocumentTabs(yImage).map(document => document.name)).toEqual([
+      'Canvas',
+      'armor.png',
+    ])
+    expect(yImage.get('baseImageData')).toBe('reference-image')
+
+    yImage.set('canvasData', 'edited-reference-canvas')
+    yImage.set('documentBounds', { left: 4, top: 5, width: 640, height: 480 })
+    activateImageDocument(yImage, 'canvas')
+    expect(yImage.get('baseImageData')).toBe('original-image')
+    expect(yImage.get('canvasData')).toBe('original-canvas')
+    expect(yImage.get('documentBounds')).toEqual({
+      left: 1,
+      top: 2,
+      width: 320,
+      height: 240,
+    })
+
+    expect(openImageDocument(yImage, {
+      ...referenceDocument,
+      baseImageData: 'replacement-source-image',
+    })).toBe(true)
+    expect(yImage.get('baseImageData')).toBe('reference-image')
+    expect(yImage.get('canvasData')).toBe('edited-reference-canvas')
+    expect(yImage.get('documentBounds')).toEqual({
+      left: 4,
+      top: 5,
+      width: 640,
+      height: 480,
+    })
+
+    const restoredDoc = new Y.Doc()
+    Y.applyUpdate(restoredDoc, Y.encodeStateAsUpdate(yDoc))
+    const restoredImage = restoredDoc.getMap<unknown>('image')
+    expect(getActiveImageDocumentId(restoredImage)).toBe(referenceDocument.id)
+    expect(getImageDocumentTabs(restoredImage).map(document => document.name)).toEqual([
+      'Canvas',
+      'armor.png',
+    ])
+    expect(restoredImage.get('canvasData')).toBe('edited-reference-canvas')
+
+    restoredDoc.destroy()
+    yDoc.destroy()
+  })
+
+  it('rejects unsupported saved document versions', () => {
+    const yDoc = new Y.Doc()
+    const yImage = yDoc.getMap<unknown>('image')
+    yImage.set('imageDocuments', {
+      version: 2,
+      activeDocumentId: 'canvas',
+      documents: [],
+    })
+
+    expect(() => getImageDocumentTabs(yImage)).toThrow(
+      'Saved image document tabs use an unsupported format.',
+    )
+    yDoc.destroy()
   })
 })

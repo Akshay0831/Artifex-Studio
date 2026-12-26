@@ -612,6 +612,53 @@ def test_audio_reference_records_decoded_metadata(tmp_path, monkeypatch):
     assert reference["media_info"]["sample_rate"] == 8000
 
 
+def test_reference_role_can_be_updated_after_upload_and_rejects_audio(tmp_path, monkeypatch):
+    service = ProjectAssetService(tmp_path)
+    monkeypatch.setattr(project_routes, "project_asset_service", service)
+    project = create_project()
+    image_reference = service.create_reference(
+        project["id"],
+        "reference.png",
+        image_bytes(),
+    )
+    audio_reference = service.create_reference(
+        project["id"],
+        "reference.wav",
+        audio_bytes(),
+    )
+
+    assigned = client.patch(
+        f"/api/projects/{project['id']}/references/{image_reference['id']}",
+        json={"role": "palette"},
+    )
+    assert assigned.status_code == 200
+    assert assigned.json()["role"] == "palette"
+    reopened_service = ProjectAssetService(tmp_path)
+    assert reopened_service.get_reference(
+        project["id"],
+        image_reference["id"],
+    )["role"] == "palette"
+
+    cleared = client.patch(
+        f"/api/projects/{project['id']}/references/{image_reference['id']}",
+        json={"role": None},
+    )
+    invalid_role = client.patch(
+        f"/api/projects/{project['id']}/references/{image_reference['id']}",
+        json={"role": "music"},
+    )
+    audio_role = client.patch(
+        f"/api/projects/{project['id']}/references/{audio_reference['id']}",
+        json={"role": "style"},
+    )
+
+    assert cleared.status_code == 200
+    assert cleared.json()["role"] is None
+    assert service.get_reference(project["id"], image_reference["id"])["role"] is None
+    assert invalid_role.status_code == 422
+    assert audio_role.status_code == 415
+
+
 def test_reference_palette_endpoint_returns_limited_colors_and_provenance(
     tmp_path, monkeypatch
 ):

@@ -52,6 +52,18 @@ class Settings(BaseModel):
     # Remote APIs (Optional)
     REPLICATE_API_KEY: Optional[str] = Field(default=os.getenv("REPLICATE_API_KEY"))
     RUNPOD_API_KEY: Optional[str] = Field(default=os.getenv("RUNPOD_API_KEY"))
+    COMFYUI_BASE_URL: str = Field(
+        default=os.getenv("COMFYUI_BASE_URL", "http://127.0.0.1:8188")
+    )
+    COMFY_BASE_URL: str = Field(
+        default=os.getenv("COMFY_BASE_URL", "http://127.0.0.1:8189")
+    )
+    COMFY_DEFAULT_CHECKPOINT: str = Field(
+        default=os.getenv("COMFY_DEFAULT_CHECKPOINT", "sd_xl_base_1.0.safetensors")
+    )
+    COMFY_PROXY_AUTOSTART: bool = Field(
+        default=os.getenv("COMFY_PROXY_AUTOSTART", "true").lower() == "true"
+    )
     
     # Paths
     DATA_PATH: str = Field(default=os.getenv("DATA_PATH", "./data"))
@@ -59,6 +71,14 @@ class Settings(BaseModel):
     
     # Rate Limiting
     MAX_REQUESTS_PER_MINUTE: int = Field(default=int(os.getenv("MAX_REQUESTS_PER_MINUTE", "10")))
+
+    # Caching
+    CACHE_REDIS_ENABLED: bool = Field(
+        default=os.getenv("CACHE_REDIS_ENABLED", "false").lower() == "true"
+    )
+    CACHE_REDIS_URL: str = Field(
+        default=os.getenv("CACHE_REDIS_URL", "redis://127.0.0.1:6379")
+    )
 
     # Timeout Settings
     INFERENCE_TIMEOUT: int = Field(default=int(os.getenv("INFERENCE_TIMEOUT", "600")))  # 10 minutes
@@ -69,6 +89,7 @@ class Settings(BaseModel):
     LOG_LEVEL: str = Field(default=os.getenv("LOG_LEVEL", "INFO"))
 
 settings = Settings()
+os.environ.setdefault("COMFY_BASE_URL", settings.COMFY_BASE_URL)
 
 # Centralized path setup
 def setup_project_paths():

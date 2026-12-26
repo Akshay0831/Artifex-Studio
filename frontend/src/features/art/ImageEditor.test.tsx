@@ -9,6 +9,13 @@ const editorMocks = vi.hoisted(() => ({
   activeTool: 'selection',
   canRedo: false,
   canUndo: false,
+  activateImageDocument: vi.fn(),
+  getActiveImageDocumentId: vi.fn(() => 'canvas'),
+  getImageDocumentTabs: vi.fn(() => [{
+    id: 'canvas',
+    name: 'Canvas',
+    sourceReference: null as { projectId: string; referenceId: string } | null,
+  }]),
   enqueueCanvasRestore: vi.fn((restore: () => Promise<void> | void) => Promise.resolve().then(restore)),
   fabricRef: { current: null as unknown },
   imageMap: null as unknown,
@@ -16,6 +23,7 @@ const editorMocks = vi.hoisted(() => ({
   pushSnapshot: vi.fn(),
   redo: vi.fn(),
   resetHistory: vi.fn(),
+  selectHistoryDocument: vi.fn(() => false),
   setActiveTool: vi.fn(),
   syncCanvasToYjs: vi.fn(),
   undo: vi.fn(),
@@ -38,6 +46,7 @@ vi.mock('fabric', async importOriginal => {
     freeDrawingBrush: { width: number; color: string } | undefined;
     isDrawingMode = false;
     objects: object[] = [];
+    activeObject: FabricObject | undefined;
     selection = true;
     skipTargetFind = false;
     viewportTransform = [1, 0, 0, 1, 0, 0];
@@ -81,7 +90,11 @@ vi.mock('fabric', async importOriginal => {
     }
 
     getActiveObjects() {
-      return [];
+      return this.activeObject ? [this.activeObject] : [];
+    }
+
+    getActiveObject() {
+      return this.activeObject;
     }
 
     getWidth() {
@@ -117,7 +130,13 @@ vi.mock('fabric', async importOriginal => {
       this.viewportTransform = [...transform];
     }
 
-    setActiveObject = vi.fn();
+    setActiveObject = vi.fn((object: FabricObject) => {
+      this.activeObject = object;
+    });
+    discardActiveObject = vi.fn(() => {
+      this.activeObject = undefined;
+      return this;
+    });
     clear = vi.fn(() => {
       this.objects = [];
       return this;
@@ -179,6 +198,9 @@ vi.mock('./hooks/useToolShortcuts', () => ({
   useToolShortcuts: () => ({ shortcuts: {} }),
 }));
 vi.mock('./hooks/useImageEditor', () => ({
+  activateImageDocument: editorMocks.activateImageDocument,
+  getActiveImageDocumentId: editorMocks.getActiveImageDocumentId,
+  getImageDocumentTabs: editorMocks.getImageDocumentTabs,
   useImageEditor: () => ({
     activeTool: editorMocks.activeTool,
     canRedo: editorMocks.canRedo,
@@ -189,6 +211,7 @@ vi.mock('./hooks/useImageEditor', () => ({
     pushSnapshot: editorMocks.pushSnapshot,
     redo: editorMocks.redo,
     resetHistory: editorMocks.resetHistory,
+    selectHistoryDocument: editorMocks.selectHistoryDocument,
     setActiveTool: editorMocks.setActiveTool,
     syncCanvasToYjs: editorMocks.syncCanvasToYjs,
     undo: editorMocks.undo,
@@ -197,8 +220,13 @@ vi.mock('./hooks/useImageEditor', () => ({
 
 interface CanvasHarness {
   clear: ReturnType<typeof vi.fn>;
+  activeObject: FabricObject | undefined;
+  add(...objects: object[]): CanvasHarness;
+  discardActiveObject: ReturnType<typeof vi.fn>;
   emit(event: string, value: unknown): void;
   getObjects(): object[];
+  getActiveObject(): FabricObject | undefined;
+  remove(object: object): CanvasHarness;
   selection: boolean;
   skipTargetFind: boolean;
   setActiveObject: ReturnType<typeof vi.fn>;
@@ -227,6 +255,11 @@ describe('ImageEditor canvas behavior', () => {
     editorMocks.activeTool = ToolType.SELECTION;
     editorMocks.fabricRef.current = null;
     editorMocks.imageMap = null;
+    editorMocks.activateImageDocument.mockClear();
+    editorMocks.getActiveImageDocumentId.mockReturnValue('canvas');
+    editorMocks.getImageDocumentTabs.mockReturnValue([
+      { id: 'canvas', name: 'Canvas', sourceReference: null },
+    ]);
     mockCanvasType.latest = null;
     editorMocks.yImage.get.mockReturnValue(undefined);
     vi.stubGlobal('ResizeObserver', class {
@@ -585,5 +618,82 @@ describe('ImageEditor canvas behavior', () => {
 
     expect(nextCanvas.getObjects()).toHaveLength(0);
     expect(nextCanvas.setActiveObject).not.toHaveBeenCalled();
+  });
+
+  it('copies a selected canvas object and pastes an offset duplicate', async () => {
+    const { canvas } = await renderEditor();
+    const sourceObject = new Rect({
+      left: 10,
+      top: 12,
+      width: 20,
+      height: 24,
+      fill: '#ffffff',
+    });
+
+    act(() => {
+      canvas.add(sourceObject);
+      canvas.activeObject = sourceObject;
+      canvas.emit('selection:created', {});
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy selected object' }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Paste copied object' }).hasAttribute('disabled')).toBe(false);
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Paste copied object' }));
+
+    await waitFor(() => expect(canvas.getObjects()).toHaveLength(2));
+    const pastedObject = canvas.getObjects()[1] as Rect;
+    expect(pastedObject).not.toBe(sourceObject);
+    expect(pastedObject.left).toBe(22);
+    expect(pastedObject.top).toBe(24);
+  });
+
+  it('cuts the selected canvas object so it can be moved with paste', async () => {
+    const { canvas } = await renderEditor();
+    const sourceObject = new Rect({
+      left: 30,
+      top: 40,
+      width: 20,
+      height: 24,
+      fill: '#ffffff',
+    });
+
+    act(() => {
+      canvas.add(sourceObject);
+      canvas.activeObject = sourceObject;
+      canvas.emit('selection:created', {});
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cut selected object' }));
+    await waitFor(() => expect(canvas.getObjects()).toHaveLength(0));
+    fireEvent.click(screen.getByRole('button', { name: 'Paste copied object' }));
+
+    await waitFor(() => expect(canvas.getObjects()).toHaveLength(1));
+    const movedObject = canvas.getObjects()[0] as Rect;
+    expect(movedObject).not.toBe(sourceObject);
+    expect(movedObject.left).toBe(42);
+    expect(movedObject.top).toBe(52);
+  });
+
+  it('renders saved image document tabs and activates the selected document', async () => {
+    editorMocks.getImageDocumentTabs.mockReturnValue([
+      { id: 'canvas', name: 'Canvas', sourceReference: null },
+      {
+        id: 'reference:project:file',
+        name: 'armor.png',
+        sourceReference: { projectId: 'project', referenceId: 'file' },
+      },
+    ]);
+    const { canvas } = await renderEditor();
+
+    expect(screen.getByRole('tab', { name: 'armor.png' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: 'armor.png' }));
+
+    expect(editorMocks.activateImageDocument).toHaveBeenCalledWith(
+      editorMocks.yImage,
+      'reference:project:file',
+    );
+    expect(canvas.clear).toHaveBeenCalledOnce();
   });
 });

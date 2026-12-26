@@ -6,6 +6,7 @@ export interface DockSectionContextValue {
   toggleCollapsed: (sectionId: string) => void
   move: (sectionId: string, offset: number) => void
   startDragging: (sectionId: string, event: DragEvent<HTMLElement>) => void
+  endDragging: () => void
   dropOn: (sectionId: string, event: DragEvent<HTMLElement>) => void
 }
 

@@ -1826,7 +1826,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
           </div>
           {showVelocityLane && (
             <div className="flex h-8 shrink-0 items-center justify-center border-t border-studio-border/60 bg-studio-panel-darker">
-              <span className="rotate-[-90deg] whitespace-nowrap text-[8px] font-bold uppercase tracking-wider text-studio-text-dim">
+              <span className="whitespace-nowrap text-[8px] font-bold uppercase tracking-wider text-studio-text-dim">
                 {t('editor.velocity')}
               </span>
             </div>

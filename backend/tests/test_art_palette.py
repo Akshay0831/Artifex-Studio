@@ -1,12 +1,17 @@
 import asyncio
 import base64
 import io
+import socket
 from types import SimpleNamespace
 
+import httpx
+import pytest
 from PIL import Image
 from fastapi.testclient import TestClient
 
+import app as backend_app
 from app import app
+from routes import art as art_routes
 from routes.art import art_service
 from config.api_key_manager import api_key_manager
 from ai_models.model_types import ModelType
@@ -17,6 +22,165 @@ from services.generation_provider import (
 
 
 client = TestClient(app)
+
+
+def test_lifespan_starts_and_stops_its_loopback_comfy_proxy(monkeypatch):
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    proxy_url = f"http://127.0.0.1:{port}"
+    monkeypatch.setattr(backend_app.settings, "COMFY_BASE_URL", proxy_url)
+    monkeypatch.setattr(backend_app.settings, "COMFY_PROXY_AUTOSTART", True)
+
+    with TestClient(app):
+        response = httpx.get(f"{proxy_url}/api/v2/health", timeout=2)
+        assert response.status_code == 200
+        assert response.json()["status"] == "healthy"
+
+    with pytest.raises(httpx.RequestError):
+        httpx.get(f"{proxy_url}/api/v2/health", timeout=1)
+
+
+def test_comfy_checkpoint_discovery_parses_comfy_node_schema(monkeypatch):
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {
+                "CheckpointLoaderSimple": {
+                    "input": {
+                        "required": {
+                            "ckpt_name": [
+                                ["sd_xl_base_1.0.safetensors", "models/alternate.safetensors"]
+                            ]
+                        }
+                    }
+                }
+            }
+
+    class FakeAsyncClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def get(self, url):
+            assert url.endswith("/api/object_info/CheckpointLoaderSimple")
+            return FakeResponse()
+
+    monkeypatch.setattr(
+        art_routes.httpx,
+        "AsyncClient",
+        lambda timeout: FakeAsyncClient(),
+    )
+
+    assert asyncio.run(art_routes._fetch_comfy_checkpoints()) == [
+        "sd_xl_base_1.0.safetensors",
+        "models/alternate.safetensors",
+    ]
+
+
+def test_art_route_lists_registered_generation_provider_capabilities():
+    response = client.get("/api/art/providers")
+
+    assert response.status_code == 200
+    providers = response.json()
+    assert [provider["provider_id"] for provider in providers] == ["comfy", "diffusers"]
+    assert all(
+        provider["capabilities"] == ["batch_image_generation", "image_generation"]
+        for provider in providers
+    )
+
+
+def test_art_route_lists_comfy_checkpoints_and_proxy_status(monkeypatch):
+    async def fake_checkpoints():
+        return ["sd_xl_base_1.0.safetensors", "models/alternate.safetensors"]
+
+    async def fake_proxy_ready():
+        return True
+
+    monkeypatch.setattr(art_routes, "_fetch_comfy_checkpoints", fake_checkpoints)
+    monkeypatch.setattr(art_routes, "_comfy_proxy_ready", fake_proxy_ready)
+
+    response = client.get("/api/art/comfy/checkpoints")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "checkpoints": [
+            "sd_xl_base_1.0.safetensors",
+            "models/alternate.safetensors",
+        ],
+        "default_checkpoint": "sd_xl_base_1.0.safetensors",
+        "proxy_ready": True,
+    }
+
+
+def test_art_route_resolves_only_an_installed_comfy_checkpoint(monkeypatch):
+    received = {}
+
+    async def fake_checkpoints():
+        return ["sd_xl_base_1.0.safetensors"]
+
+    async def fake_generate(prompt, seed, gen_config):
+        received.update(gen_config)
+        return {
+            "image_base64": "aGVsbG8=",
+            "seed": seed,
+            "backend": "comfy",
+        }
+
+    monkeypatch.setattr(art_routes, "_fetch_comfy_checkpoints", fake_checkpoints)
+    monkeypatch.setattr(
+        art_routes.settings,
+        "COMFY_DEFAULT_CHECKPOINT",
+        "sd_xl_base_1.0.safetensors",
+    )
+    monkeypatch.setattr(art_service, "generate", fake_generate)
+
+    response = client.post(
+        "/api/art/generate",
+        json={
+            "prompt": "exact slot",
+            "seed": 7,
+            "config": {"provider_id": "comfy", "model": "sdxl"},
+        },
+    )
+
+    assert response.status_code == 200
+    assert received["comfy_checkpoint"] == "sd_xl_base_1.0.safetensors"
+
+
+def test_art_route_rejects_comfy_checkpoint_not_reported_by_comfyui(monkeypatch):
+    called = False
+
+    async def fake_checkpoints():
+        return ["sd_xl_base_1.0.safetensors"]
+
+    async def fake_generate(**_kwargs):
+        nonlocal called
+        called = True
+        return {"image_base64": "aGVsbG8=", "seed": 7, "backend": "comfy"}
+
+    monkeypatch.setattr(art_routes, "_fetch_comfy_checkpoints", fake_checkpoints)
+    monkeypatch.setattr(art_service, "generate", fake_generate)
+
+    response = client.post(
+        "/api/art/generate",
+        json={
+            "prompt": "exact slot",
+            "seed": 7,
+            "config": {
+                "provider_id": "comfy",
+                "model": "sdxl",
+                "comfy_checkpoint": "not-installed.safetensors",
+            },
+        },
+    )
+
+    assert response.status_code == 422
+    assert called is False
 
 
 def test_inpaint_route_returns_not_implemented():
@@ -198,6 +362,79 @@ def test_single_diffusers_generation_applies_model_specific_steps(monkeypatch):
 
     assert received_steps == [15, 45, 30, 30]
     assert received_dimensions == [(None, None), (None, None), (None, None), (512, 256)]
+
+
+def test_single_diffusers_generation_delivers_progress_from_worker_thread(monkeypatch):
+    class FakePipeline:
+        def __call__(self, **kwargs):
+            kwargs["callback_on_step_end"](self, 0, None, {})
+            return SimpleNamespace(images=[Image.new("RGB", (1, 1))])
+
+    monkeypatch.setattr(
+        art_service.model_manager,
+        "GetPipeline",
+        lambda *_args, **_kwargs: FakePipeline(),
+    )
+    monkeypatch.setattr(art_service, "device", "cpu")
+
+    async def run_generation():
+        progress = []
+        progress_received = asyncio.Event()
+
+        async def stream_callback(data):
+            progress.append(data)
+            progress_received.set()
+
+        result = await art_service._generate_local(
+            "progress callback test",
+            7,
+            {"steps": 1},
+            ModelType.SDXL,
+            stream_callback,
+        )
+        await asyncio.wait_for(progress_received.wait(), timeout=1)
+
+        assert result["image_base64"]
+        assert progress == [{"step": 0, "total_steps": 1, "progress": 100}]
+
+    asyncio.run(run_generation())
+
+
+def test_batch_diffusers_generation_delivers_progress_from_worker_thread(monkeypatch):
+    class FakePipeline:
+        def __call__(self, **kwargs):
+            kwargs["callback_on_step_end"](self, 0, None, {})
+            return SimpleNamespace(images=[Image.new("RGB", (1, 1))])
+
+    monkeypatch.setattr(
+        art_service.model_manager,
+        "GetPipeline",
+        lambda *_args, **_kwargs: FakePipeline(),
+    )
+    monkeypatch.setattr(art_service, "device", "cpu")
+
+    async def run_generation():
+        progress = []
+        progress_received = asyncio.Event()
+
+        async def stream_callback(data):
+            progress.append(data)
+            progress_received.set()
+
+        results = await art_service._generate_batch_local(
+            "progress callback test",
+            [7],
+            {"steps": 1},
+            ModelType.SDXL,
+            stream_callback,
+        )
+        await asyncio.wait_for(progress_received.wait(), timeout=1)
+
+        assert len(results) == 1
+        assert results[0]["image_base64"]
+        assert progress == [{"step": 0, "total_steps": 1, "progress": 100}]
+
+    asyncio.run(run_generation())
 
 
 def test_diffusers_generation_dimensions_require_supported_sizes():

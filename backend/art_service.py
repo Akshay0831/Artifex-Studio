@@ -2,8 +2,10 @@ import asyncio
 import base64
 import logging
 import time
+from concurrent.futures import CancelledError, Future
+from typing import Awaitable, Dict, Optional, Any, Callable, List, Tuple, cast
+
 import torch
-from typing import Dict, Optional, Any, Callable, List, Tuple, cast
 
 from config.config import Settings
 settings = Settings()
@@ -40,6 +42,39 @@ from utils.timeout import async_with_timeout
 from utils.base_service import BaseStudioService
 
 logger = logging.getLogger("studio.backend.art_service")
+
+
+def _log_progress_callback_failure(future: Future[None]) -> None:
+    try:
+        error = future.exception()
+    except CancelledError:
+        logger.warning("Generation progress callback was cancelled")
+        return
+    if error is not None:
+        logger.error(
+            "Generation progress callback failed: %s",
+            error,
+            exc_info=(type(error), error, error.__traceback__),
+        )
+
+
+def _schedule_progress_callback(
+    event_loop: asyncio.AbstractEventLoop,
+    stream_callback: Callable[[Dict[str, Any]], Awaitable[None]],
+    progress_data: Dict[str, Any],
+) -> None:
+    async def invoke_callback() -> None:
+        await stream_callback(progress_data)
+
+    callback = invoke_callback()
+    try:
+        future = asyncio.run_coroutine_threadsafe(callback, event_loop)
+    except RuntimeError:
+        callback.close()
+        logger.exception("Could not schedule generation progress callback")
+        return
+    future.add_done_callback(_log_progress_callback_failure)
+
 
 class ImageInpaintingUnavailableError(NotImplementedError):
     """Raised because no configured image inpainting backend is implemented."""
@@ -523,7 +558,7 @@ class ArtService(BaseStudioService):
         seeds: List[int],
         gen_config: Dict[str, Any],
         model_type: ModelType,
-        stream_callback: Optional[Callable] = None
+        stream_callback: Optional[Callable[[Dict[str, Any]], Awaitable[None]]] = None
     ) -> List[Dict[str, Any]]:
         """Local GPU batch generation."""
         diffusion_pipeline = cast(
@@ -538,14 +573,15 @@ class ArtService(BaseStudioService):
         inference_steps = self._resolve_inference_steps(gen_config, model_type)
         dimensions = self._resolve_generation_dimensions(gen_config)
         num_images = len(seeds)
+        event_loop = asyncio.get_running_loop()
 
         def callback_on_step_end(pipe, i, t, callback_kwargs):
             if stream_callback:
-                import asyncio
                 progress = int((i + 1) / inference_steps * 100)
-                asyncio.run_coroutine_threadsafe(
-                    stream_callback({"step": i, "total_steps": inference_steps, "progress": progress}),
-                    asyncio.get_event_loop()
+                _schedule_progress_callback(
+                    event_loop,
+                    stream_callback,
+                    {"step": i, "total_steps": inference_steps, "progress": progress},
                 )
             return callback_kwargs
 
@@ -584,7 +620,7 @@ class ArtService(BaseStudioService):
         seed: int, 
         gen_config: Dict[str, Any],
         model_type: ModelType,
-        stream_callback: Optional[Callable] = None
+        stream_callback: Optional[Callable[[Dict[str, Any]], Awaitable[None]]] = None
     ) -> Dict[str, Any]:
         """Local GPU generation."""
         diffusion_pipeline = cast(
@@ -599,14 +635,15 @@ class ArtService(BaseStudioService):
         generator = torch.Generator(device=self.device).manual_seed(seed)
         inference_steps = self._resolve_inference_steps(gen_config, model_type)
         dimensions = self._resolve_generation_dimensions(gen_config)
+        event_loop = asyncio.get_running_loop()
 
         def callback_on_step_end(pipe, i, t, callback_kwargs):
             if stream_callback:
-                import asyncio
                 progress = int((i + 1) / inference_steps * 100)
-                asyncio.run_coroutine_threadsafe(
-                    stream_callback({"step": i, "total_steps": inference_steps, "progress": progress}),
-                    asyncio.get_event_loop()
+                _schedule_progress_callback(
+                    event_loop,
+                    stream_callback,
+                    {"step": i, "total_steps": inference_steps, "progress": progress},
                 )
             return callback_kwargs
 

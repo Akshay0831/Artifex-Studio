@@ -11,6 +11,11 @@ from pathlib import Path
 class SetupScript:
     MIN_PYTHON = (3, 10)
     MAX_PYTHON_EXCLUSIVE = (3, 13)
+    CUDA_TORCH_INDEX_URLS = {
+        (3, 10): "https://download.pytorch.org/whl/cu126",
+        (3, 11): "https://download.pytorch.org/whl/cu132",
+        (3, 12): "https://download.pytorch.org/whl/cu132",
+    }
 
     def __init__(self):
         self.platform = platform.system()
@@ -76,6 +81,47 @@ class SetupScript:
         requirements = self.setup_path / "backend" / "release_requirements.txt"
         if not requirements.is_file():
             raise RuntimeError(f"Backend requirements file not found: {requirements}")
+        nvidia_gpu = self._detect_nvidia_gpu()
+        if nvidia_gpu:
+            python_version = tuple(sys.version_info[:2])
+            cuda_torch_index_url = self.CUDA_TORCH_INDEX_URLS.get(python_version)
+            if cuda_torch_index_url is None:
+                raise RuntimeError(
+                    f"No CUDA-enabled PyTorch wheel index is configured for "
+                    f"Python {python_version[0]}.{python_version[1]}."
+                )
+            self.log(
+                f"Detected {nvidia_gpu}; installing CUDA-enabled PyTorch from the "
+                f"official {cuda_torch_index_url.rsplit('/', 1)[-1]} wheel index."
+            )
+            subprocess.run(
+                [
+                    str(self.venv_python),
+                    "-m",
+                    "pip",
+                    "install",
+                    "--upgrade",
+                    "torch",
+                    "torchvision",
+                    "--index-url",
+                    cuda_torch_index_url,
+                ],
+                check=True,
+                cwd=self.setup_path,
+            )
+            self.log("Verifying that PyTorch can use the detected NVIDIA GPU...")
+            subprocess.run(
+                [
+                    str(self.venv_python),
+                    "-c",
+                    "import torch\n"
+                    "if not torch.cuda.is_available():\n"
+                    "    raise SystemExit('CUDA is unavailable in the installed PyTorch runtime')\n"
+                    "print(torch.cuda.get_device_name(0))",
+                ],
+                check=True,
+                cwd=self.setup_path,
+            )
         self.log("Installing backend release dependencies...")
         subprocess.run(
             [
@@ -89,6 +135,51 @@ class SetupScript:
             check=True,
             cwd=self.setup_path,
         )
+
+    def _detect_nvidia_gpu(self):
+        if self.platform != "Windows":
+            return None
+
+        nvidia_smi = shutil.which("nvidia-smi")
+        if not nvidia_smi:
+            self.log(
+                "nvidia-smi was not found; CUDA PyTorch will not be selected by setup.",
+                "WARNING",
+            )
+            return None
+
+        try:
+            result = subprocess.run(
+                [nvidia_smi, "--query-gpu=name", "--format=csv,noheader"],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=10,
+                cwd=self.setup_path,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            self.log(
+                f"Could not query NVIDIA hardware ({error}); CUDA PyTorch will not "
+                "be selected by setup.",
+                "WARNING",
+            )
+            return None
+
+        if result.returncode != 0:
+            self.log(
+                "nvidia-smi could not query the NVIDIA device; CUDA PyTorch will not "
+                "be selected by setup.",
+                "WARNING",
+            )
+            return None
+
+        gpu_name = next(
+            (line.strip() for line in result.stdout.splitlines() if line.strip()),
+            None,
+        )
+        if not gpu_name:
+            self.log("No NVIDIA GPU detected; using default PyTorch dependencies.")
+        return gpu_name
 
     def check_frontend_prerequisites(self):
         frontend_path = self.setup_path / "frontend"

@@ -6,11 +6,13 @@ import json
 import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+from pathlib import PurePosixPath
 from typing import Any, Awaitable, Callable, Dict, List, Mapping, Optional, Tuple
 
 from comfy_sdk import Comfy
 from pydantic import ValidationError
 
+from config.config import settings
 from models.asset_pipeline_schemas import ProviderRecipeV1
 
 
@@ -154,6 +156,17 @@ class ComfyImageProvider(GenerationProvider):
     provider_id = "comfy"
     capabilities = frozenset({"image_generation", "batch_image_generation"})
     supported_api_contract_version = "2.0.0"
+    default_job_timeout_seconds = 300
+    default_output_node_id = "7"
+    default_input_mapping = {
+        "prompt": "2.text",
+        "negative_prompt": "3.text",
+        "seed": "5.seed",
+        "steps": "5.steps",
+        "cfg": "5.cfg",
+        "width": "4.width",
+        "height": "4.height",
+    }
 
     def __init__(self, client_factory: Callable[..., Comfy] = Comfy):
         self._client_factory = client_factory
@@ -253,6 +266,8 @@ class ComfyImageProvider(GenerationProvider):
         output_node_id = request.config.get("output_node_id")
         if output_node_id is None and recipe is not None:
             output_node_id = recipe.output_mapping.get("image")
+        if output_node_id is None and recipe is None:
+            output_node_id = ComfyImageProvider.default_output_node_id
         if not isinstance(output_node_id, str) or not output_node_id:
             raise GenerationProviderError(
                 "missing_output_node",
@@ -309,10 +324,76 @@ class ComfyImageProvider(GenerationProvider):
         recipe: Optional[ProviderRecipeV1],
     ) -> Any:
         workflow_graph = request.config.get("workflow_graph")
-        if not isinstance(workflow_graph, dict) or not workflow_graph:
+        built_in_workflow = workflow_graph is None
+        if built_in_workflow:
+            model = request.config.get("model", "sdxl")
+            if model != "sdxl":
+                raise GenerationProviderError(
+                    "unsupported_workflow_profile",
+                    "The built-in Comfy workflow currently supports SDXL only",
+                )
+            checkpoint = request.config.get(
+                "comfy_checkpoint",
+                settings.COMFY_DEFAULT_CHECKPOINT,
+            )
+            if (
+                not isinstance(checkpoint, str)
+                or not checkpoint
+                or "\\" in checkpoint
+                or ":" in checkpoint
+                or checkpoint.startswith("/")
+                or any(part in {"", ".", ".."} for part in checkpoint.split("/"))
+                or PurePosixPath(checkpoint).is_absolute()
+            ):
+                raise GenerationProviderError(
+                    "invalid_comfy_checkpoint",
+                    "Comfy checkpoint must be an installed relative checkpoint ID",
+                )
+            workflow_graph = {
+                "1": {
+                    "class_type": "CheckpointLoaderSimple",
+                    "inputs": {"ckpt_name": checkpoint},
+                },
+                "2": {
+                    "class_type": "CLIPTextEncode",
+                    "inputs": {"text": "", "clip": ["1", 1]},
+                },
+                "3": {
+                    "class_type": "CLIPTextEncode",
+                    "inputs": {"text": "", "clip": ["1", 1]},
+                },
+                "4": {
+                    "class_type": "EmptyLatentImage",
+                    "inputs": {"width": 1024, "height": 1024, "batch_size": 1},
+                },
+                "5": {
+                    "class_type": "KSampler",
+                    "inputs": {
+                        "seed": 0,
+                        "steps": 20,
+                        "cfg": 7.0,
+                        "sampler_name": "euler",
+                        "scheduler": "normal",
+                        "denoise": 1.0,
+                        "model": ["1", 0],
+                        "positive": ["2", 0],
+                        "negative": ["3", 0],
+                        "latent_image": ["4", 0],
+                    },
+                },
+                "6": {
+                    "class_type": "VAEDecode",
+                    "inputs": {"samples": ["5", 0], "vae": ["1", 2]},
+                },
+                "7": {
+                    "class_type": "SaveImage",
+                    "inputs": {"filename_prefix": "Artifex", "images": ["6", 0]},
+                },
+            }
+        elif not isinstance(workflow_graph, dict) or not workflow_graph:
             raise GenerationProviderError(
-                "missing_workflow_graph",
-                "Comfy provider requires an API-format workflow graph",
+                "invalid_workflow_graph",
+                "Comfy workflow graph must be a non-empty API-format object",
             )
         if recipe is not None:
             ComfyImageProvider._validate_recipe(
@@ -320,7 +401,18 @@ class ComfyImageProvider(GenerationProvider):
             )
 
         dimensions = ComfyImageProvider._requested_dimensions(request.config)
-        input_mapping = ComfyImageProvider._input_mapping(request, recipe)
+        if recipe is None and built_in_workflow:
+            input_mapping = request.config.get(
+                "input_mapping",
+                ComfyImageProvider.default_input_mapping,
+            )
+        else:
+            input_mapping = ComfyImageProvider._input_mapping(request, recipe)
+        if not isinstance(input_mapping, dict) or not input_mapping:
+            raise GenerationProviderError(
+                "missing_input_mapping",
+                "Comfy provider requires a non-empty input mapping",
+            )
         if dimensions is not None:
             ComfyImageProvider._validate_dimension_mapping(
                 workflow_graph, input_mapping
@@ -328,9 +420,10 @@ class ComfyImageProvider(GenerationProvider):
         workflow = copy.deepcopy(workflow_graph)
         values = {
             "prompt": request.prompt,
+            "negative_prompt": request.config.get("negative_prompt", ""),
             "seed": request.seed,
-            "steps": request.config.get("steps"),
-            "cfg": request.config.get("cfg"),
+            "steps": request.config.get("steps", 20),
+            "cfg": request.config.get("cfg", 7.0),
             "width": request.config.get("width"),
             "height": request.config.get("height"),
             "lora": request.config.get("lora"),
@@ -398,8 +491,26 @@ class ComfyImageProvider(GenerationProvider):
         job: Any,
         recipe: Optional[ProviderRecipeV1],
     ) -> GenerationProviderResult:
+        timeout = request.config.get("timeout")
+        if timeout is None:
+            timeout = (
+                recipe.timeout_seconds
+                if recipe is not None
+                else self.default_job_timeout_seconds
+            )
+        if type(timeout) is not int or not 1 <= timeout <= 3600:
+            raise GenerationProviderError(
+                "invalid_job_timeout",
+                "Comfy job timeout must be an integer between 1 and 3600 seconds",
+            )
         try:
-            await asyncio.to_thread(job.result, timeout=request.config.get("timeout"))
+            await asyncio.to_thread(job.wait, timeout=timeout)
+            await asyncio.to_thread(job.result)
+        except TimeoutError as error:
+            raise GenerationProviderError(
+                "job_timeout",
+                f"Comfy job {job.id} timed out after {timeout} seconds",
+            ) from error
         except Exception as error:
             raise GenerationProviderError(
                 "job_failed",
@@ -520,6 +631,12 @@ class GenerationProviderRegistry:
 
     def list_capabilities(self, provider_id: str) -> frozenset[str]:
         return self.get(provider_id).capabilities
+
+    def list_providers(self) -> List[Tuple[str, frozenset[str]]]:
+        return [
+            (provider_id, self._providers[provider_id].capabilities)
+            for provider_id in sorted(self._providers)
+        ]
 
     async def generate(
         self,

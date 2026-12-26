@@ -11,6 +11,18 @@ class ImageResponse(BaseModel):
     metadata: Optional[Dict[str, Any]] = None
     palette: Optional[Dict[str, Any]] = None
 
+
+class GenerationProviderInfo(BaseModel):
+    provider_id: str
+    capabilities: List[str]
+
+
+class ComfyCheckpointList(BaseModel):
+    checkpoints: List[str]
+    default_checkpoint: Optional[str] = None
+    proxy_ready: bool
+
+
 class AudioResponse(BaseModel):
     composition: Dict[str, Any]
     seed: int

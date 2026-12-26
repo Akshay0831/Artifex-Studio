@@ -1,5 +1,5 @@
 import React, { useState, useCallback, useContext, useEffect, useId, useRef } from 'react';
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, GripVertical } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, GripVertical } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { MaterialButton } from '../common/MaterialButton';
 import { ResizableDivider } from '../common/ResizableDivider';
@@ -134,6 +134,7 @@ export const SidebarSection: React.FC<SidebarSectionProps> = ({
   const [localCollapsed, setLocalCollapsed] = useState(collapsed ?? false);
   const [isAttentionActive, setIsAttentionActive] = useState(false);
   const isCollapsed = dockSections?.collapsed(sectionId) ?? localCollapsed;
+  const canMove = dockSections?.canMove(sectionId) ?? false;
   const toggle = () => {
     if (dockSections) dockSections.toggleCollapsed(sectionId);
     else setLocalCollapsed(value => !value);
@@ -175,14 +176,14 @@ export const SidebarSection: React.FC<SidebarSectionProps> = ({
         isAttentionActive ? 'bg-studio-accent/5 ring-1 ring-studio-accent/40' : ''
       }`}
       onDragOver={event => {
-        if (dockSections) event.preventDefault();
+        if (canMove) event.preventDefault();
       }}
-      onDrop={event => dockSections?.dropOn(sectionId, event)}
+      onDrop={event => {
+        if (canMove) dockSections?.dropOn(sectionId, event);
+      }}
     >
       <div
         className="studio-section-header flex min-w-0 items-center"
-        draggable={dockSections?.canMove(sectionId) ?? false}
-        onDragStart={event => dockSections?.startDragging(sectionId, event)}
       >
         <button
           type="button"
@@ -201,36 +202,30 @@ export const SidebarSection: React.FC<SidebarSectionProps> = ({
           />
           {isCollapsed ? <ChevronRight size={14} className="shrink-0" aria-hidden="true" /> : <ChevronDown size={14} className="shrink-0" aria-hidden="true" />}
         </button>
-        {dockSections?.canMove(sectionId) && (
-          <span title="Drag to reorder section">
+        {canMove && (
+          <button
+            type="button"
+            draggable
+            onDragStart={event => {
+              event.stopPropagation();
+              dockSections?.startDragging(sectionId, event);
+            }}
+            onDragEnd={() => dockSections?.endDragging()}
+            onKeyDown={event => {
+              if (!event.altKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return;
+              event.preventDefault();
+              dockSections?.move(sectionId, event.key === 'ArrowUp' ? -1 : 1);
+            }}
+            aria-label={`Drag ${title} to reorder section`}
+            title="Drag to reorder. Press Alt+Up or Alt+Down when focused."
+            className="cursor-grab rounded px-1.5 py-1.5 text-studio-text-dim hover:bg-studio-hover hover:text-studio-text active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-studio-accent"
+          >
             <GripVertical
               size={12}
-              className="shrink-0 cursor-grab text-studio-text-dim"
+              className="shrink-0 text-studio-text-dim"
               aria-hidden="true"
             />
-          </span>
-        )}
-        {dockSections?.canMove(sectionId) && (
-          <>
-            <button
-              type="button"
-              onClick={() => dockSections.move(sectionId, -1)}
-              className="rounded p-1 text-studio-text-dim hover:bg-studio-hover hover:text-studio-text"
-              aria-label={`Move ${title} up`}
-              title="Move up"
-            >
-              <ChevronUp size={12} />
-            </button>
-            <button
-              type="button"
-              onClick={() => dockSections.move(sectionId, 1)}
-              className="rounded p-1 text-studio-text-dim hover:bg-studio-hover hover:text-studio-text"
-              aria-label={`Move ${title} down`}
-              title="Move down"
-            >
-              <ChevronDown size={12} />
-            </button>
-          </>
+          </button>
         )}
       </div>
       {!isCollapsed && (

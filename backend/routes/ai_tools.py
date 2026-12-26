@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field, ConfigDict, ValidationError, model_valida
 from art_service import art_service
 from models.asset_pipeline_schemas import AssetSlotV1, CandidateValidationRequestV1
 from services.project_asset_service import project_asset_service
+from routes.art import list_comfy_checkpoints, validate_comfy_generation_config
 
 router = APIRouter(prefix="/tools", tags=["ai-tools"])
 logger = logging.getLogger("studio.backend.routes.ai_tools")
@@ -64,6 +65,7 @@ class ImageGenerateArguments(BaseModel):
     height: Optional[int] = Field(default=None, ge=64, le=2048)
     provider_id: Optional[str] = Field(default=None, pattern=r"^(diffusers|comfy)$")
     model: Optional[str] = Field(default=None, pattern=r"^(sdxl|flux)$")
+    comfy_checkpoint: Optional[str] = Field(default=None, min_length=1, max_length=255)
     num_variations: int = Field(default=1, ge=1, le=1)
     worktree: str = Field(default="main", pattern=r"^(main|experimental)$")
     exact_slot: Optional[Dict[str, Any]] = None
@@ -95,6 +97,12 @@ MANIFEST_TOOLS: List[ToolDefinition] = [
                 "height": {"type": "integer", "minimum": 64, "maximum": 2048, "multipleOf": 8},
                 "provider_id": {"type": "string", "enum": ["diffusers", "comfy"]},
                 "model": {"type": "string", "enum": ["sdxl", "flux"]},
+                "comfy_checkpoint": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "description": "Installed relative checkpoint ID returned by GET /api/art/comfy/checkpoints",
+                },
                 "num_variations": {"type": "integer", "enum": [1], "default": 1},
                 "worktree": {"type": "string", "enum": ["main", "experimental"], "default": "main"},
                 "exact_slot": {
@@ -132,6 +140,18 @@ MANIFEST_TOOLS: List[ToolDefinition] = [
             "additionalProperties": False
         },
         requires_review=True
+    ),
+    ToolDefinition(
+        name="image.checkpoints.list",
+        extension_id="art",
+        description="Lists installed Comfy checkpoints and API v2 proxy readiness.",
+        parameters={
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "additionalProperties": False,
+        },
+        requires_review=False,
     ),
     ToolDefinition(
         name="asset.project.get-state",
@@ -322,6 +342,27 @@ async def mcp_jsonrpc(request: JsonRpcRequest) -> Dict[str, Any]:
 async def execute_tool_call(request: ToolCallRequest) -> ToolCallResponse:
     """Executes a tool call requested by an external AI agent."""
     try:
+        if request.tool_name == "image.checkpoints.list":
+            if request.arguments:
+                return ToolCallResponse(
+                    tool_name=request.tool_name,
+                    status="error",
+                    error="invalid_arguments",
+                )
+            try:
+                checkpoints = await list_comfy_checkpoints()
+            except HTTPException as error:
+                return ToolCallResponse(
+                    tool_name=request.tool_name,
+                    status="error",
+                    error=f"provider_configuration:{error.detail}",
+                )
+            return ToolCallResponse(
+                tool_name=request.tool_name,
+                status="success",
+                result=checkpoints.model_dump(mode="json"),
+            )
+
         if request.tool_name == "asset.project.get-state":
             project_id = request.arguments.get("project_id")
             if not isinstance(project_id, str) or not project_id.strip():
@@ -444,6 +485,16 @@ async def execute_tool_call(request: ToolCallRequest) -> ToolCallResponse:
             gen_config["provider_id"] = args.provider_id
         if args.model is not None:
             gen_config["model"] = args.model
+        if args.comfy_checkpoint is not None:
+            gen_config["comfy_checkpoint"] = args.comfy_checkpoint
+        try:
+            await validate_comfy_generation_config(gen_config)
+        except HTTPException as error:
+            return ToolCallResponse(
+                tool_name=request.tool_name,
+                status="error",
+                error=f"provider_configuration:{error.detail}",
+            )
         if args.exact_slot is not None:
             try:
                 exact_slot = AssetSlotV1.model_validate(args.exact_slot)

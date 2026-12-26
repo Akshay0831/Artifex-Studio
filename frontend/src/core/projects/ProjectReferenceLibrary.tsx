@@ -1,5 +1,20 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { FolderPlus, Image as ImageIcon, Music, Palette, Trash2, Upload } from 'lucide-react';
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import {
+  CheckCircle2,
+  ChevronDown,
+  Clock3,
+  Download,
+  FolderPlus,
+  Info,
+  MoreHorizontal,
+  Music,
+  Palette,
+  Pencil,
+  Trash2,
+  Upload,
+  XCircle,
+} from 'lucide-react';
 import { projectsApi } from '../../services/api';
 import { ThemedAlert } from '../../components/ui/themed/ThemedAlert';
 import { MaterialButton } from '../../components/common/MaterialButton';
@@ -22,8 +37,11 @@ interface ProjectReferenceLibraryProps {
 
 const getErrorMessage = (error: unknown) => ApiErrorHandler.handleError(error);
 
-const isImageFile = (file: File) =>
-  file.type.startsWith('image/') || /\.(png|jpe?g|webp)$/i.test(file.name);
+const isReferenceRole = (value: string): value is ReferenceRole =>
+  value === 'style' ||
+  value === 'composition' ||
+  value === 'subject' ||
+  value === 'palette';
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null;
@@ -82,6 +100,11 @@ const downloadBlob = (blob: Blob, filename: string) => {
   }
 };
 
+const closeDropdown = (event: React.MouseEvent<HTMLElement>) => {
+  const details = event.currentTarget.closest('details');
+  if (details instanceof HTMLDetailsElement) details.open = false;
+};
+
 export const ProjectReferenceLibrary: React.FC<ProjectReferenceLibraryProps> = ({
   onProjectChange,
   onBeforeExport,
@@ -94,15 +117,23 @@ export const ProjectReferenceLibrary: React.FC<ProjectReferenceLibraryProps> = (
   const [requiredRigPartIds, setRequiredRigPartIds] = useState<string[] | null>(null);
   const [rejectReasons, setRejectReasons] = useState<Record<string, string>>({});
   const [projectName, setProjectName] = useState('');
+  const [isCreatingProject, setIsCreatingProject] = useState(false);
   const [detailsName, setDetailsName] = useState('');
   const [detailsDescription, setDetailsDescription] = useState('');
   const [detailsTags, setDetailsTags] = useState('');
   const [isEditingProject, setIsEditingProject] = useState(false);
-  const [role, setRole] = useState<ReferenceRole>('style');
   const [selectedProjectId, setSelectedProjectId] = useState(
     () => window.localStorage.getItem(ACTIVE_PROJECT_KEY) || '',
   );
+  const projectBundleInput = useRef<HTMLInputElement>(null);
+  const assetPackInput = useRef<HTMLInputElement>(null);
+  const projectActionsDetails = useRef<HTMLDetailsElement>(null);
+  const projectActionsTrigger = useRef<HTMLElement>(null);
+  const projectActionsMenu = useRef<HTMLDivElement>(null);
+  const projectActionsMenuId = useId();
   const initialSelectedProjectId = useRef(selectedProjectId);
+  const [projectActionsOpen, setProjectActionsOpen] = useState(false);
+  const [projectActionsPosition, setProjectActionsPosition] = useState({ top: 0, left: 0 });
   const [isLoadingProjects, setIsLoadingProjects] = useState(true);
   const [projectListRetryCount, setProjectListRetryCount] = useState(0);
   const [projectsLoadError, setProjectsLoadError] = useState<string | null>(null);
@@ -118,6 +149,58 @@ export const ProjectReferenceLibrary: React.FC<ProjectReferenceLibraryProps> = (
   const setStatus = (message: string, tone: 'info' | 'success' | 'error' = 'info') => {
     setStatusState(message ? { message, tone } : null);
   };
+  const closeProjectActions = useCallback(() => {
+    setProjectActionsOpen(false);
+    if (projectActionsDetails.current) projectActionsDetails.current.open = false;
+  }, []);
+
+  useEffect(() => {
+    if (!projectActionsOpen) return;
+
+    const positionMenu = () => {
+      const trigger = projectActionsTrigger.current;
+      if (!trigger) return;
+
+      const rect = trigger.getBoundingClientRect();
+      const menuHeight = Math.min(
+        projectActionsMenu.current?.getBoundingClientRect().height || 320,
+        window.innerHeight - 16,
+      );
+      const opensAbove = rect.bottom + menuHeight + 12 > window.innerHeight && rect.top > menuHeight + 8;
+      const top = opensAbove
+        ? rect.top - menuHeight - 4
+        : Math.min(rect.bottom + 4, window.innerHeight - menuHeight - 8);
+      const left = Math.max(8, Math.min(rect.left, window.innerWidth - 232));
+      setProjectActionsPosition({ top, left });
+    };
+    const closeOnOutsidePointer = (event: PointerEvent) => {
+      const target = event.target;
+      if (
+        target instanceof Node
+        && !projectActionsMenu.current?.contains(target)
+        && !projectActionsTrigger.current?.contains(target)
+      ) {
+        closeProjectActions();
+      }
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      closeProjectActions();
+      projectActionsTrigger.current?.focus();
+    };
+
+    positionMenu();
+    document.addEventListener('pointerdown', closeOnOutsidePointer);
+    document.addEventListener('keydown', closeOnEscape);
+    window.addEventListener('resize', positionMenu);
+    window.addEventListener('scroll', positionMenu, true);
+    return () => {
+      document.removeEventListener('pointerdown', closeOnOutsidePointer);
+      document.removeEventListener('keydown', closeOnEscape);
+      window.removeEventListener('resize', positionMenu);
+      window.removeEventListener('scroll', positionMenu, true);
+    };
+  }, [closeProjectActions, projectActionsOpen]);
 
   useEffect(() => {
     let active = true;
@@ -237,6 +320,9 @@ export const ProjectReferenceLibrary: React.FC<ProjectReferenceLibraryProps> = (
   const pendingCandidateCount = reviewCandidates.filter(
     candidate => candidate.status === 'pending',
   ).length;
+  const rejectedCandidateCount = reviewCandidates.filter(
+    candidate => candidate.status === 'rejected',
+  ).length;
   const canExportAssetPack = hasCompleteApprovedBaseSet(
     requiredRigPartIds,
     reviewCandidates,
@@ -248,6 +334,8 @@ export const ProjectReferenceLibrary: React.FC<ProjectReferenceLibraryProps> = (
     try {
       await onProjectChange(projectId || null);
       setSelectedProjectId(projectId);
+      setIsCreatingProject(false);
+      setIsEditingProject(false);
     } catch (error) {
       setStatus(`Could not switch projects: ${getErrorMessage(error)}`, 'error');
     } finally {
@@ -268,6 +356,8 @@ export const ProjectReferenceLibrary: React.FC<ProjectReferenceLibraryProps> = (
         config: {},
       });
       setProjects(current => [project, ...current]);
+      setProjectName('');
+      setIsCreatingProject(false);
       try {
         await onProjectChange(project.id);
       } catch (error) {
@@ -275,7 +365,6 @@ export const ProjectReferenceLibrary: React.FC<ProjectReferenceLibraryProps> = (
         return;
       }
       setSelectedProjectId(project.id);
-      setProjectName('');
     } catch (error) {
       setStatus(`Could not create project: ${getErrorMessage(error)}`, 'error');
     } finally {
@@ -325,12 +414,34 @@ export const ProjectReferenceLibrary: React.FC<ProjectReferenceLibraryProps> = (
       const reference = await projectsApi.uploadReference(
         selectedProjectId,
         file,
-        isImageFile(file) ? role : undefined,
       );
       setReferences(current => [reference, ...current]);
       setStatus(`Added ${reference.original_filename}.`, 'success');
     } catch (error) {
       setStatus(`Upload failed: ${getErrorMessage(error)}`, 'error');
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const updateReferenceRole = async (
+    reference: ProjectReference,
+    role: ReferenceRole | null,
+  ) => {
+    setIsBusy(true);
+    setStatus('');
+    try {
+      const updated = await projectsApi.updateReferenceRole(
+        reference.project_id,
+        reference.id,
+        role,
+      );
+      setReferences(current =>
+        current.map(item => item.id === updated.id ? updated : item),
+      );
+      setStatus(`Updated purpose for ${updated.original_filename}.`, 'success');
+    } catch (error) {
+      setStatus(`Could not update file purpose: ${getErrorMessage(error)}`, 'error');
     } finally {
       setIsBusy(false);
     }
@@ -347,6 +458,21 @@ export const ProjectReferenceLibrary: React.FC<ProjectReferenceLibraryProps> = (
       setStatus(`Deleted ${reference.original_filename}.`, 'success');
     } catch (error) {
       setStatus(`Could not delete reference: ${getErrorMessage(error)}`, 'error');
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const downloadReference = async (reference: ProjectReference) => {
+    if (!selectedProjectId) return;
+    setIsBusy(true);
+    setStatus('');
+    try {
+      const file = await projectsApi.getReferenceContent(selectedProjectId, reference.id);
+      downloadBlob(file, reference.original_filename);
+      setStatus(`Downloaded ${reference.original_filename}.`, 'success');
+    } catch (error) {
+      setStatus(`Could not download reference: ${getErrorMessage(error)}`, 'error');
     } finally {
       setIsBusy(false);
     }
@@ -480,7 +606,7 @@ export const ProjectReferenceLibrary: React.FC<ProjectReferenceLibraryProps> = (
     try {
       const used = await onUseImageReference(reference);
       setStatus(
-        used ? `Opened ${reference.original_filename} on the canvas.` : 'Open cancelled.',
+        used ? `Opened ${reference.original_filename} in an editor tab.` : 'Image tab is already active.',
         used ? 'success' : 'info',
       );
     } catch (error) {
@@ -511,78 +637,123 @@ export const ProjectReferenceLibrary: React.FC<ProjectReferenceLibraryProps> = (
     projectsApi.referenceContentUrl(selectedProjectId, reference.id);
 
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-1">
       {isLoadingProjects ? (
         <p className="text-[10px] text-studio-text-dim">Loading projects...</p>
       ) : (
         <>
-          <div className="flex gap-2">
-            <label className="flex flex-1 items-center justify-center gap-1 rounded border border-dashed border-studio-border py-1.5 text-[9px] text-studio-text-dim hover:border-studio-accent hover:text-white cursor-pointer">
-              <Upload size={11} />
-              Import project
-              <input
-                type="file"
-                accept=".zip,application/zip"
-                disabled={isBusy || isEditingProject}
-                className="sr-only"
-                onChange={event => {
-                  const file = event.currentTarget.files?.[0];
-                  event.currentTarget.value = '';
-                  if (file) void importProject(file);
-                }}
-              />
-            </label>
-            {selectedProjectId && (
-              <button
-                type="button"
-                onClick={() => void exportProject()}
-                disabled={isBusy || isEditingProject}
-                className="flex-1 rounded border border-studio-border py-1.5 text-[9px] text-studio-text-dim hover:text-white disabled:opacity-40"
+          <div className="flex items-center gap-1">
+            <select
+              value={selectedProjectId}
+              aria-label="Open existing local project"
+              onChange={event => {
+                void selectProject(event.target.value);
+              }}
+              disabled={isBusy || isEditingProject || isCreatingProject}
+              className="studio-native-select min-w-0 flex-1 rounded px-2 py-1 text-xs normal-case"
+            >
+              <option value="">Open existing project...</option>
+              {projects.map(project => (
+                <option key={project.id} value={project.id}>{project.name}</option>
+              ))}
+            </select>
+            <details
+              ref={projectActionsDetails}
+              onToggle={event => setProjectActionsOpen(event.currentTarget.open)}
+            >
+              <summary
+                aria-label="Project actions"
+                title="Project actions"
+                aria-controls={projectActionsMenuId}
+                aria-expanded={projectActionsOpen}
+                ref={projectActionsTrigger}
+                className="flex cursor-pointer list-none items-center rounded border border-studio-border p-1.5 text-studio-text-dim hover:bg-studio-hover hover:text-studio-text"
               >
-                Export bundle
-              </button>
-            )}
-          </div>
-          <div className="flex flex-col gap-1">
-            <div className="flex gap-2">
-              <label className="flex flex-1 items-center justify-center gap-1 rounded border border-dashed border-studio-border py-1.5 text-[9px] text-studio-text-dim hover:border-studio-accent hover:text-white cursor-pointer">
-                <Upload size={11} />
-                Import asset pack
-                <input
-                  type="file"
-                  accept=".zip,application/zip"
-                  disabled={isBusy || isEditingProject}
-                  className="sr-only"
-                  onChange={event => {
-                    const file = event.currentTarget.files?.[0];
-                    event.currentTarget.value = '';
-                    if (file) void importAssetPack(file);
-                  }}
-                />
-              </label>
-              {selectedProjectId && (
+                <MoreHorizontal size={14} aria-hidden="true" />
+              </summary>
+            </details>
+            {projectActionsOpen && createPortal(
+              <div
+                ref={projectActionsMenu}
+                id={projectActionsMenuId}
+                role="menu"
+                aria-label="Project actions"
+                className="fixed z-[1000] flex max-h-[calc(100vh-1rem)] min-w-48 max-w-[calc(100vw-1rem)] flex-col overflow-y-auto rounded border border-studio-border bg-studio-panel p-1 shadow-xl"
+                style={{ top: projectActionsPosition.top, left: projectActionsPosition.left }}
+              >
                 <button
                   type="button"
-                  onClick={() => void exportAssetPack()}
-                  disabled={
-                    isBusy
-                    || isEditingProject
-                    || isLoadingReview
-                    || !canExportAssetPack
-                  }
-                  title={
-                    !requiredRigPartIds
-                      ? 'A valid rig recipe is required before exporting'
-                      : !canExportAssetPack
-                        ? 'Approve one validated base candidate for every rig part before exporting'
-                        : 'Export approved candidates; the server revalidates the pack'
-                  }
-                  className="flex-1 rounded border border-studio-border py-1.5 text-[9px] text-studio-text-dim hover:text-white disabled:opacity-40"
+                  role="menuitem"
+                  onClick={() => {
+                    closeProjectActions();
+                    setProjectName('');
+                    setIsEditingProject(false);
+                    setIsCreatingProject(true);
+                  }}
+                  disabled={isBusy || isEditingProject || isCreatingProject}
+                  className="flex items-center gap-2 rounded px-2 py-1.5 text-left text-[10px] text-studio-text hover:bg-studio-hover disabled:opacity-40"
                 >
-                  Export approved pack
+                  <FolderPlus size={12} />
+                  New project
                 </button>
-              )}
-            </div>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    closeProjectActions();
+                    projectBundleInput.current?.click();
+                  }}
+                  disabled={isBusy || isEditingProject || isCreatingProject}
+                  className="flex items-center gap-2 rounded px-2 py-1.5 text-left text-[10px] text-studio-text hover:bg-studio-hover disabled:opacity-40"
+                >
+                  <Upload size={12} />
+                  Import project bundle
+                </button>
+                <div role="separator" className="my-1 border-t border-studio-border" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    closeProjectActions();
+                    assetPackInput.current?.click();
+                  }}
+                  disabled={isBusy || isEditingProject || isCreatingProject}
+                  className="flex items-center gap-2 rounded px-2 py-1.5 text-left text-[10px] text-studio-text hover:bg-studio-hover disabled:opacity-40"
+                >
+                  <Upload size={12} />
+                  Import neutral asset pack
+                </button>
+              </div>,
+              document.body,
+            )}
+          </div>
+          <input
+            ref={projectBundleInput}
+            type="file"
+            accept=".zip,application/zip"
+            aria-label="Project bundle file"
+            disabled={isBusy || isEditingProject || isCreatingProject}
+            className="sr-only"
+            onChange={event => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = '';
+              if (file) void importProject(file);
+            }}
+          />
+          <div className="flex flex-col gap-1">
+            <input
+              ref={assetPackInput}
+              type="file"
+              accept=".zip,application/zip"
+              aria-label="Neutral asset pack file"
+              disabled={isBusy || isEditingProject || isCreatingProject}
+              className="sr-only"
+              onChange={event => {
+                const file = event.currentTarget.files?.[0];
+                event.currentTarget.value = '';
+                if (file) void importAssetPack(file);
+              }}
+            />
             {assetPackOperation && (
               <div role="status" aria-live="polite" className="flex flex-col gap-1">
                 <p className="text-[9px] text-studio-text-dim">
@@ -598,25 +769,8 @@ export const ProjectReferenceLibrary: React.FC<ProjectReferenceLibraryProps> = (
               </div>
             )}
           </div>
-          <label className="flex flex-col gap-1 text-[9px] font-bold uppercase text-studio-text-dim">
-            Active local project
-            <select
-              value={selectedProjectId}
-              onChange={event => {
-                void selectProject(event.target.value);
-              }}
-              disabled={isBusy || isEditingProject}
-              className="studio-native-select rounded px-2 py-1 text-xs normal-case"
-            >
-              <option value="">Select a project</option>
-              {projects.map(project => (
-                <option key={project.id} value={project.id}>{project.name}</option>
-              ))}
-            </select>
-          </label>
-
           {selectedProject && (
-            <div className="rounded border border-studio-border/60 bg-black/20 p-2">
+            <div className="rounded border border-studio-border/60 bg-black/20 p-1.5">
               {isEditingProject ? (
                 <div className="flex flex-col gap-2">
                   <label className="flex flex-col gap-1 text-[9px] font-bold uppercase text-studio-text-dim">
@@ -671,29 +825,41 @@ export const ProjectReferenceLibrary: React.FC<ProjectReferenceLibraryProps> = (
                 <div className="flex items-start gap-2">
                   <div className="min-w-0 flex-1">
                     <p className="break-words text-[10px] text-studio-text">{selectedProject.name}</p>
-                    {selectedProject.description && (
-                      <p className="mt-1 whitespace-pre-wrap break-words text-[9px] text-studio-text-dim">
-                        {selectedProject.description}
+                    {(selectedProject.description || selectedProject.tags.length > 0) && (
+                      <p
+                        title={[
+                          selectedProject.description.trim(),
+                          selectedProject.tags.length > 0
+                            ? `Tags: ${selectedProject.tags.join(', ')}`
+                            : '',
+                        ].filter(Boolean).join(' · ')}
+                        className="mt-0.5 max-h-6 overflow-hidden break-words text-[9px] leading-3 text-studio-text-dim"
+                      >
+                        {[
+                          selectedProject.description.trim(),
+                          selectedProject.tags.length > 0
+                            ? `Tags: ${selectedProject.tags.join(', ')}`
+                            : '',
+                        ].filter(Boolean).join(' · ')}
                       </p>
                     )}
-                    <p className="mt-1 break-words text-[9px] text-studio-text-dim">
-                      {selectedProject.tags.length ? selectedProject.tags.join(', ') : 'No tags'}
-                    </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => setIsEditingProject(true)}
                     disabled={isBusy}
-                    className="shrink-0 rounded border border-studio-border px-2 py-1 text-[9px] text-studio-text-dim hover:text-white disabled:opacity-40"
+                    aria-label="Edit project details"
+                    title="Edit project details"
+                    className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded border border-studio-border text-studio-text-dim hover:text-white disabled:opacity-40"
                   >
-                    Edit details
+                    <Pencil size={12} aria-hidden="true" />
                   </button>
                 </div>
               )}
             </div>
           )}
 
-          {!selectedProjectId && (
+          {isCreatingProject && (
             <div className="flex gap-1">
               <input
                 value={projectName}
@@ -711,38 +877,132 @@ export const ProjectReferenceLibrary: React.FC<ProjectReferenceLibraryProps> = (
                 type="button"
                 onClick={() => void createProject()}
                 disabled={!projectName.trim() || isBusy}
-                title="Create project"
-                className="rounded border border-studio-border px-2 text-studio-text-dim hover:text-white disabled:opacity-40"
+                className="rounded border border-studio-border px-2 py-1 text-[10px] text-studio-text hover:bg-studio-hover disabled:opacity-40"
               >
-                <FolderPlus size={14} />
+                Create
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setProjectName('');
+                  setIsCreatingProject(false);
+                }}
+                disabled={isBusy}
+                className="rounded border border-studio-border px-2 py-1 text-[10px] text-studio-text-dim hover:bg-studio-hover disabled:opacity-40"
+              >
+                Cancel
               </button>
             </div>
+          )}
+          {!selectedProjectId && !isCreatingProject && (
+            <p className="text-[10px] text-studio-text-dim">
+              Create or import a project, or open an existing one.
+            </p>
           )}
         </>
       )}
 
       {selectedProjectId && (
         <>
-          <section aria-label="Asset candidate review" className="flex flex-col gap-2 rounded border border-studio-border/60 bg-black/20 p-2">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-[9px] font-bold uppercase text-studio-text-dim">
-                Asset candidate review
-              </h3>
+          <details
+            aria-label="Export options"
+            className="rounded border border-studio-border/60 bg-black/20 p-1"
+          >
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-[9px] font-bold uppercase text-studio-text-dim">
+              <span className="flex items-center gap-1">
+                <Download size={12} aria-hidden="true" />
+                Export
+              </span>
+              <ChevronDown size={12} aria-hidden="true" />
+            </summary>
+            <div className="mt-1 flex flex-col gap-1.5">
+              <button
+                type="button"
+                onClick={() => void exportProject()}
+                disabled={isBusy || isEditingProject || isCreatingProject}
+                title="Export project metadata, references, and saved editor state"
+                className="flex items-center gap-1.5 rounded border border-studio-border px-2 py-1.5 text-left text-[10px] text-studio-text hover:bg-studio-hover disabled:opacity-40"
+              >
+                <Download size={12} aria-hidden="true" />
+                Export project bundle
+              </button>
+              <button
+                type="button"
+                onClick={() => void exportAssetPack()}
+                disabled={
+                  isBusy
+                  || isEditingProject
+                  || isCreatingProject
+                  || isLoadingReview
+                  || !canExportAssetPack
+                }
+                title={
+                  !requiredRigPartIds
+                    ? 'A valid rig recipe is required before exporting'
+                    : !canExportAssetPack
+                      ? 'Approve one validated base candidate for every rig part before exporting'
+                      : 'Export approved candidates; the server revalidates the pack'
+                }
+                className="flex items-center gap-1.5 rounded border border-studio-border px-2 py-1.5 text-left text-[10px] text-studio-text hover:bg-studio-hover disabled:opacity-40"
+              >
+                <Download size={12} aria-hidden="true" />
+                Export approved asset pack
+              </button>
+              <details
+            role="region"
+            aria-label="Asset candidate review"
+            className="rounded border border-studio-border/60 bg-black/20 p-1"
+          >
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-[9px] font-bold uppercase text-studio-text-dim">
+              <span>Asset candidate review</span>
               {!isLoadingReview && (
-                <span className="text-[9px] text-studio-text-dim">
-                  {approvedCandidateCount} approved · {pendingCandidateCount} pending
+                <span className="flex items-center gap-1 font-normal normal-case">
+                  <span
+                    title={`${approvedCandidateCount} approved`}
+                    aria-label={`${approvedCandidateCount} approved`}
+                    role="img"
+                    className="flex items-center gap-0.5 text-emerald-400"
+                  >
+                    <CheckCircle2 size={11} aria-hidden="true" />
+                    {approvedCandidateCount}
+                  </span>
+                  <span
+                    title={`${pendingCandidateCount} pending`}
+                    aria-label={`${pendingCandidateCount} pending`}
+                    role="img"
+                    className="flex items-center gap-0.5 text-amber-300"
+                  >
+                    <Clock3 size={11} aria-hidden="true" />
+                    {pendingCandidateCount}
+                  </span>
+                  <span
+                    title={`${rejectedCandidateCount} rejected`}
+                    aria-label={`${rejectedCandidateCount} rejected`}
+                    role="img"
+                    className="flex items-center gap-0.5 text-red-400"
+                  >
+                    <XCircle size={11} aria-hidden="true" />
+                    {rejectedCandidateCount}
+                  </span>
+                  <span
+                    title="Only validated, approved candidates are exported. Export needs one approved base candidate for each rig part, and the server revalidates the pack."
+                    role="img"
+                    aria-label="Asset export requirements"
+                    className="text-studio-text-dim"
+                  >
+                    <Info size={12} aria-hidden="true" />
+                  </span>
                 </span>
               )}
-            </div>
+              <ChevronDown size={12} aria-hidden="true" />
+            </summary>
+            <div className="mt-1 flex flex-col gap-1.5">
             {isLoadingReview ? (
               <p className="text-[10px] text-studio-text-dim">Loading candidate reviews...</p>
             ) : reviewCandidates.length === 0 ? (
-              <p className="text-[10px] text-studio-text-dim">No candidates in this project.</p>
+              <p className="text-[10px] text-studio-text-dim">No candidates.</p>
             ) : (
               <>
-                <p className="text-[9px] leading-relaxed text-studio-text-dim">
-                  Only approved candidates are exported. Export requires one validated, approved base candidate for every rig part; the server revalidates the pack.
-                </p>
                 {reviewCandidates.map(candidate => {
                   const validationPassed =
                     candidate.validation_report?.result === 'passed';
@@ -760,11 +1020,15 @@ export const ProjectReferenceLibrary: React.FC<ProjectReferenceLibraryProps> = (
                             {candidate.variant_id ? ` · ${candidate.variant_id}` : ''}
                           </p>
                           <p className="break-all text-[9px] text-studio-text-dim">
-                            {candidate.candidate_id} · {candidate.status}
+                            {candidate.candidate_id}
                           </p>
                         </div>
-                        <span
-                          className={`shrink-0 text-[9px] ${
+                        <div className="flex shrink-0 items-center gap-1">
+                          <span
+                            title={`Candidate status: ${candidate.status}`}
+                            aria-label={`Candidate status: ${candidate.status}`}
+                            role="img"
+                            className={`${
                             candidate.status === 'approved'
                               ? 'text-emerald-400'
                               : candidate.status === 'rejected'
@@ -772,10 +1036,28 @@ export const ProjectReferenceLibrary: React.FC<ProjectReferenceLibraryProps> = (
                                 : validationPassed
                                   ? 'text-amber-300'
                                   : 'text-red-300'
-                          }`}
-                        >
-                          {candidate.validation_report?.result ?? 'unvalidated'}
-                        </span>
+                            }`}
+                          >
+                            {candidate.status === 'approved'
+                              ? <CheckCircle2 size={13} aria-hidden="true" />
+                              : candidate.status === 'rejected'
+                                ? <XCircle size={13} aria-hidden="true" />
+                                : <Clock3 size={13} aria-hidden="true" />}
+                          </span>
+                          <span
+                            title={`Validation: ${candidate.validation_report?.result ?? 'unvalidated'}`}
+                            aria-label={`Validation: ${candidate.validation_report?.result ?? 'unvalidated'}`}
+                            className={`text-[9px] ${
+                              validationPassed
+                                ? 'text-emerald-400'
+                                : candidate.validation_report
+                                  ? 'text-red-300'
+                                  : 'text-studio-text-dim'
+                            }`}
+                          >
+                            {candidate.validation_report?.result ?? 'unvalidated'}
+                          </span>
+                        </div>
                       </div>
                       {candidate.reason && (
                         <p className="break-words text-[9px] text-studio-text-dim">
@@ -838,108 +1120,188 @@ export const ProjectReferenceLibrary: React.FC<ProjectReferenceLibraryProps> = (
                 })}
               </>
             )}
-          </section>
-          <label className="flex flex-col gap-1 text-[9px] font-bold uppercase text-studio-text-dim">
-            Image reference role
-            <select
-              value={role}
-              onChange={event => setRole(event.target.value as ReferenceRole)}
-              disabled={isBusy}
-              className="studio-native-select rounded px-2 py-1 text-xs normal-case"
-            >
-              <option value="style">Style</option>
-              <option value="composition">Composition</option>
-              <option value="subject">Subject</option>
-              <option value="palette">Palette</option>
-            </select>
-          </label>
-          <label className="flex items-center justify-center gap-2 rounded border border-dashed border-studio-border py-2 text-[10px] text-studio-text-dim hover:border-studio-accent hover:text-white cursor-pointer">
-            <Upload size={12} />
-            {isBusy ? 'Working...' : isLoadingReferences ? 'Loading references...' : 'Add image or audio reference'}
-            <input
-              type="file"
-              accept=".png,.jpg,.jpeg,.webp,.wav,.flac,.ogg,.aiff,.aif"
-              disabled={isBusy || isLoadingReferences}
-              className="sr-only"
-              onChange={event => {
-                const file = event.currentTarget.files?.[0];
-                event.currentTarget.value = '';
-                if (file) void uploadReference(file);
-              }}
-            />
-          </label>
+            </div>
+          </details>
+            </div>
+          </details>
+          <section aria-label="Project files" className="flex flex-col gap-1 rounded border border-studio-border/60 bg-black/20 p-1">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1">
+                <h3 className="text-[9px] font-bold uppercase text-studio-text-dim">Project files</h3>
+                <span
+                  title="Images can be opened on the canvas or used to extract a fixed palette. Their image content is not sent to generation; sharing and training are not enabled."
+                  role="img"
+                  aria-label="Project file guidance"
+                  className="text-studio-text-dim"
+                >
+                  <Info size={11} aria-hidden="true" />
+                </span>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <span className="text-[9px] text-studio-text-dim">
+                  {references.length} {references.length === 1 ? 'file' : 'files'}
+                </span>
+                <label
+                  aria-label="Add project file"
+                  title="Add project file"
+                  className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded border border-dashed border-studio-border px-1.5 text-[9px] text-studio-text-dim hover:border-studio-accent hover:text-studio-text"
+                >
+                  <Upload size={11} aria-hidden="true" />
+                  Add file
+                  <input
+                    type="file"
+                    accept=".png,.jpg,.jpeg,.webp,.wav,.flac,.ogg,.aiff,.aif"
+                    aria-label="Choose project file"
+                    disabled={isBusy || isLoadingReferences}
+                    className="sr-only"
+                    onChange={event => {
+                      const file = event.currentTarget.files?.[0];
+                      event.currentTarget.value = '';
+                      if (file) void uploadReference(file);
+                    }}
+                  />
+                </label>
+              </div>
+            </div>
 
-          <div className="flex flex-col gap-2">
-            {isLoadingReferences ? (
-              <p className="text-[10px] text-studio-text-dim">Loading references...</p>
-            ) : references.length === 0 ? (
-              <p className="text-[10px] text-studio-text-dim">No references in this project.</p>
-            ) : references.map(reference => (
-              <div key={reference.id} className="rounded border border-studio-border/60 bg-black/20 p-2">
-                {reference.media_type === 'image' ? (
-                  <img
-                    src={referenceContentUrl(reference)}
-                    alt={reference.original_filename}
-                    className="mb-2 max-h-24 w-full rounded object-contain bg-black/30"
-                  />
-                ) : (
-                  <audio
-                    controls
-                    preload="none"
-                    src={referenceContentUrl(reference)}
-                    className="mb-2 w-full"
-                  />
-                )}
-                <div className="flex items-start gap-2">
-                  {reference.media_type === 'image'
-                    ? <ImageIcon size={12} className="mt-0.5 shrink-0 text-studio-accent" />
-                    : <Music size={12} className="mt-0.5 shrink-0 text-studio-accent" />}
+            <div className="flex flex-col gap-1">
+              {isLoadingReferences ? (
+                <p className="text-[10px] text-studio-text-dim">Loading project files...</p>
+              ) : references.length === 0 ? (
+                null
+              ) : references.map(reference => (
+                <article
+                  key={reference.id}
+                  className="flex min-w-0 items-center gap-2 rounded border border-studio-border/60 bg-black/20 p-1"
+                >
+                  {reference.media_type === 'image' ? (
+                    <img
+                      src={referenceContentUrl(reference)}
+                      alt=""
+                      className="h-12 w-12 shrink-0 rounded bg-black/30 object-contain"
+                    />
+                  ) : (
+                    <Music size={15} className="mx-4 shrink-0 text-studio-accent" />
+                  )}
                   <div className="min-w-0 flex-1">
-                    <p className="break-all text-[10px] text-studio-text">{reference.original_filename}</p>
+                    <p className="truncate text-[10px] text-studio-text" title={reference.original_filename}>
+                      {reference.original_filename}
+                    </p>
                     <p className="text-[9px] text-studio-text-dim">
-                      {reference.media_format.toUpperCase()}
+                      {reference.media_format.toUpperCase()} · {reference.size_bytes.toLocaleString()} bytes
                       {reference.role ? ` · ${reference.role}` : ''}
                       {reference.media_info.duration_seconds
                         ? ` · ${reference.media_info.duration_seconds.toFixed(1)}s`
                         : ''}
                     </p>
+                    {reference.media_type === 'image' && (
+                      <label className="mt-1 flex items-center gap-1 text-[9px] text-studio-text-dim">
+                        Purpose
+                        <select
+                          value={reference.role ?? ''}
+                          onChange={event => {
+                            const value = event.currentTarget.value;
+                            if (value === '' || isReferenceRole(value)) {
+                              void updateReferenceRole(reference, value || null);
+                            }
+                          }}
+                          disabled={isBusy}
+                          aria-label={`Purpose for ${reference.original_filename}`}
+                          title="Set or clear this image's project purpose"
+                          className="studio-native-select max-w-28 rounded px-1 py-0.5 text-[9px] normal-case"
+                        >
+                          <option value="">Unassigned</option>
+                          <option value="style">Style</option>
+                          <option value="composition">Composition</option>
+                          <option value="subject">Subject</option>
+                          <option value="palette">Palette</option>
+                        </select>
+                      </label>
+                    )}
+                    {reference.media_type === 'audio' && (
+                      <audio
+                        controls
+                        preload="none"
+                        src={referenceContentUrl(reference)}
+                        aria-label={`Preview ${reference.original_filename}`}
+                        className="mt-1 h-7 w-full max-w-48"
+                      />
+                    )}
                   </div>
-                  {reference.media_type === 'image' && onUseImageReference && (
-                    <button
-                      type="button"
-                      onClick={() => void handleUseImageReference(reference)}
-                      disabled={isBusy}
-                      className="shrink-0 rounded border border-studio-border px-2 py-1 text-[9px] text-studio-text-dim hover:text-white disabled:opacity-40"
+                  <details className="relative shrink-0">
+                    <summary
+                      aria-label={`File actions for ${reference.original_filename}`}
+                      title="File actions"
+                      className="flex h-7 w-7 cursor-pointer list-none items-center justify-center rounded text-studio-text-dim hover:bg-studio-hover hover:text-studio-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-studio-accent"
                     >
-                      Use on canvas
-                    </button>
-                  )}
-                  {reference.media_type === 'image' && onExtractImagePalette && (
-                    <button
-                      type="button"
-                      onClick={() => void handleExtractImagePalette(reference)}
-                      disabled={isBusy}
-                      aria-label={`Extract palette from ${reference.original_filename}`}
-                      title="Extract a fixed palette from this image reference"
-                      className="shrink-0 flex items-center gap-1 rounded border border-studio-border px-2 py-1 text-[9px] text-studio-text-dim hover:text-white disabled:opacity-40"
+                      <MoreHorizontal size={14} />
+                    </summary>
+                    <div
+                      role="menu"
+                      aria-label={`File actions for ${reference.original_filename}`}
+                      className="absolute right-0 top-full z-30 mt-1 flex min-w-40 flex-col rounded border border-studio-border bg-studio-panel p-1 shadow-xl"
                     >
-                      <Palette size={11} />
-                      Use palette
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => void deleteReference(reference)}
-                    disabled={isBusy}
-                    aria-label={`Delete ${reference.original_filename}`}
-                    className="shrink-0 p-1 text-studio-text-dim hover:text-red-400 disabled:opacity-40"
-                  >
-                    <Trash2 size={12} />
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
+                      {reference.media_type === 'image' && onUseImageReference && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          disabled={isBusy}
+                          onClick={event => {
+                            closeDropdown(event);
+                            void handleUseImageReference(reference);
+                          }}
+                          className="rounded px-2 py-1.5 text-left text-[10px] text-studio-text hover:bg-studio-hover disabled:opacity-40"
+                        >
+                          Open as tab
+                        </button>
+                      )}
+                      {reference.media_type === 'image' && onExtractImagePalette && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          disabled={isBusy}
+                          onClick={event => {
+                            closeDropdown(event);
+                            void handleExtractImagePalette(reference);
+                          }}
+                          className="flex items-center gap-2 rounded px-2 py-1.5 text-left text-[10px] text-studio-text hover:bg-studio-hover disabled:opacity-40"
+                        >
+                          <Palette size={12} />
+                          Use image palette
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={isBusy}
+                        onClick={event => {
+                          closeDropdown(event);
+                          void downloadReference(reference);
+                        }}
+                        className="flex items-center gap-2 rounded px-2 py-1.5 text-left text-[10px] text-studio-text hover:bg-studio-hover disabled:opacity-40"
+                      >
+                        <Download size={12} />
+                        Download file
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={isBusy}
+                        onClick={event => {
+                          closeDropdown(event);
+                          void deleteReference(reference);
+                        }}
+                        className="flex items-center gap-2 rounded px-2 py-1.5 text-left text-[10px] text-red-300 hover:bg-studio-hover disabled:opacity-40"
+                      >
+                        <Trash2 size={12} />
+                        Delete file
+                      </button>
+                    </div>
+                  </details>
+                </article>
+              ))}
+            </div>
+          </section>
         </>
       )}
 
@@ -969,9 +1331,6 @@ export const ProjectReferenceLibrary: React.FC<ProjectReferenceLibraryProps> = (
             {status.message}
           </p>
         )}
-      <p className="text-[9px] leading-relaxed text-studio-text-dim">
-        Reference images can be opened on canvas or used to extract fixed output colors. Their image content is not sent to generation. Sharing and training are not enabled.
-      </p>
     </div>
   );
 };

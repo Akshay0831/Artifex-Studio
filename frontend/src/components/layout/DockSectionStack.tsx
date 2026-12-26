@@ -94,6 +94,7 @@ export function DockSectionStack({ storageKey, children, className }: DockSectio
       event.dataTransfer.effectAllowed = 'move'
       event.dataTransfer.setData('text/plain', sectionId)
     },
+    endDragging: () => setDraggedSection(null),
     dropOn: (sectionId: string, event: React.DragEvent<HTMLElement>) => {
       event.preventDefault()
       event.stopPropagation()

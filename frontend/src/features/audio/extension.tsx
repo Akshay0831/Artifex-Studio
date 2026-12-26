@@ -1,6 +1,6 @@
 import { Music } from 'lucide-react'
 import type { StudioExtension } from '../../core/extensions/registry'
-import { AudioControls } from './AudioControls'
+import { AudioAiTools, AudioControls } from './AudioControls'
 import AudioMixer from './AudioMixer'
 import { DEFAULT_AUDIO_LAYERS, DEFAULT_MASTER_FX_CHAIN, DEFAULT_SONG_ZONES } from './types'
 import en from './locales/en.json'
@@ -21,6 +21,7 @@ export const audioExtension: StudioExtension = {
   icon: Music,
   primaryView: AudioMixer,
   sidebarControls: AudioControls,
+  aiToolsPanel: AudioAiTools,
   stateKey: 'audio',
   initialState: {
     bpm: 120,

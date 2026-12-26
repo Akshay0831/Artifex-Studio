@@ -28,6 +28,7 @@ def test_agent_manifest_advertises_only_implemented_or_safe_asset_tools():
     names = {tool["name"] for tool in response.json()["tools"]}
     assert names == {
         "image.generate",
+        "image.checkpoints.list",
         "asset.project.get-state",
         "asset.candidate.validate",
         "asset.pack.export",
@@ -43,6 +44,7 @@ def test_external_tool_manifest_has_strict_image_generation_schema():
     assert tool["parameters"]["required"] == ["prompt"]
     assert tool["parameters"]["additionalProperties"] is False
     assert tool["parameters"]["properties"]["num_variations"]["enum"] == [1]
+    assert tool["parameters"]["properties"]["comfy_checkpoint"]["type"] == "string"
     exact_slot = tool["parameters"]["properties"]["exact_slot"]
     assert "slot_id" in exact_slot["properties"]
     assert exact_slot["properties"]["allowed_opaque_bounds"]["additionalProperties"] is False
@@ -61,6 +63,43 @@ def test_external_tool_manifest_has_strict_image_generation_schema():
     ]
 
 
+def test_external_tool_can_list_comfy_checkpoints(monkeypatch):
+    async def fake_checkpoints():
+        return ["sd_xl_base_1.0.safetensors"]
+
+    async def fake_proxy_ready():
+        return True
+
+    monkeypatch.setattr("routes.art._fetch_comfy_checkpoints", fake_checkpoints)
+    monkeypatch.setattr("routes.art._comfy_proxy_ready", fake_proxy_ready)
+
+    response = client.post(
+        "/api/tools/call",
+        json={"tool_name": "image.checkpoints.list", "arguments": {}},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "tool_name": "image.checkpoints.list",
+        "status": "success",
+        "result": {
+            "checkpoints": ["sd_xl_base_1.0.safetensors"],
+            "default_checkpoint": "sd_xl_base_1.0.safetensors",
+            "proxy_ready": True,
+        },
+        "error": None,
+    }
+    invalid = client.post(
+        "/api/tools/call",
+        json={
+            "tool_name": "image.checkpoints.list",
+            "arguments": {"unknown": True},
+        },
+    )
+    assert invalid.json()["status"] == "error"
+    assert invalid.json()["error"] == "invalid_arguments"
+
+
 def test_tool_call_rejects_unknown_arguments_and_dimensions(monkeypatch):
     response = client.post(
         "/api/tools/call",
@@ -74,6 +113,41 @@ def test_tool_call_rejects_unknown_arguments_and_dimensions(monkeypatch):
     body = response.json()
     assert body["status"] == "error"
     assert "invalid_arguments.width" in body["error"]
+
+
+def test_mcp_generation_uses_the_same_installed_comfy_checkpoint_config(monkeypatch):
+    received = {}
+
+    async def fake_checkpoints():
+        return ["sd_xl_base_1.0.safetensors"]
+
+    async def fake_generate(prompt, seed, gen_config):
+        received.update(gen_config)
+        return {
+            "image_base64": "encoded",
+            "seed": seed,
+            "backend": "comfy",
+        }
+
+    monkeypatch.setattr("routes.art._fetch_comfy_checkpoints", fake_checkpoints)
+    monkeypatch.setattr("routes.ai_tools.art_service.generate", fake_generate)
+
+    response = client.post(
+        "/api/tools/call",
+        json={
+            "tool_name": "image.generate",
+            "arguments": {
+                "prompt": "exact slot",
+                "provider_id": "comfy",
+                "model": "sdxl",
+                "comfy_checkpoint": "sd_xl_base_1.0.safetensors",
+            },
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "success"
+    assert received["comfy_checkpoint"] == "sd_xl_base_1.0.safetensors"
 
 
 def test_mcp_initialize_list_and_call(monkeypatch):
